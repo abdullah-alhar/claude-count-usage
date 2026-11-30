@@ -82,6 +82,8 @@ The desktop manifests for 1.0.0, 1.2, 1.3, 1.4, 1.5 through 1.5.4, and 1.6.0 pre
 
 Versions 1.7.0 and 1.7.1 have the bridge. Try **Check for updates now** in settings. If those builds show only a download link, the same graphical installer can upgrade the installed tracker to a version that reads the checksum directly from GitHub’s release API.
 
+Version 1.8.0 checks Claude Desktop's official release before patching, installs or repairs an outdated Desktop first, and refreshes the fingerprint Electron uses to validate `app.asar`. Only the code that loads the modified archive is re-signed, so Claude's updater and its frameworks keep Anthropic's signatures and "Relaunch to update" completes normally.
+
 **When Claude Desktop itself updates**, the update replaces the patched app with the official one, so the usage bars disappear after the restart that installs it. Run the installer again to bring them back. The tracker shows a notification when a Claude update has been downloaded.
 
 **Claude closing by itself in the middle of a task (Mac, v1.4)?** Older installers removed Claude's updater helper (ShipIt). From v1.4 on, Claude got far enough into installing its own update to need that helper, and crashed instead. Since v1.5 the helper is left in place. If yours was already removed, the installer reinstalls the latest official Claude Desktop once to restore it; your chats and settings are kept.

@@ -86,10 +86,6 @@ log "Extension ready"
 
 # ── 4. Close Claude & Run Injector ───────────────────────────
 
-info "Closing Claude Desktop to release file locks..."
-pkill -x "Claude" 2>/dev/null || true
-sleep 1
-
 info "Installing into Claude Desktop..."
 node "$EXT_DIR/desktop-injector.js" install "$EXT_DIR"
 
