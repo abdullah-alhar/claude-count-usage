@@ -360,6 +360,16 @@ function integrityTableDigest(appPath) {
   return crypto.createHash('sha256').update(keys.map(key => key + table[key].algorithm + table[key].hash).join('')).digest();
 }
 
+function replaceIntegrityDigest(binary, digest) {
+  const slot = binary.indexOf(INTEGRITY_SENTINEL);
+  if (slot < 0) return binary;
+  if (binary[slot + 32] !== 1 || binary[slot + 33] !== 1) {
+    throw new Error('Unrecognized asar integrity fingerprint format in the Electron framework.');
+  }
+  digest.copy(binary, slot + 34);
+  return binary;
+}
+
 function patchElectronIntegrityDigest(appPath) {
   if (os.platform() !== 'darwin') return;
   const digest = integrityTableDigest(appPath);
@@ -367,14 +377,8 @@ function patchElectronIntegrityDigest(appPath) {
   const binaryPath = electronFrameworkBinary(appPath);
   const binary = fs.readFileSync(binaryPath);
   const slot = binary.indexOf(INTEGRITY_SENTINEL);
-  if (slot < 0) return;
-  if (binary[slot + 32] !== 1 || binary[slot + 33] !== 1) {
-    throw new Error('Unrecognized asar integrity fingerprint format in the Electron framework.');
-  }
-  const current = binary.subarray(slot + 34, slot + 66);
-  if (current.equals(digest)) return;
-  digest.copy(binary, slot + 34);
-  fs.writeFileSync(binaryPath, binary);
+  if (slot < 0 || binary.subarray(slot + 34, slot + 66).equals(digest)) return;
+  fs.writeFileSync(binaryPath, replaceIntegrityDigest(binary, digest));
   console.log('Updated the asar integrity fingerprint in Electron Framework.');
 }
 
@@ -2116,6 +2120,7 @@ module.exports = {
   cmdUpdate,
   installUserRuntime,
   patchElectronIntegrityDigest,
+  replaceIntegrityDigest,
   signMacNative,
   asarIntegrityEnforced,
   MARKER

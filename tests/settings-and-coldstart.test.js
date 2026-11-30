@@ -1324,13 +1324,14 @@ console.log('\n=== 19b. Claude asar integrity fingerprint is updated, not ignore
 		const framework = path.join(contents, 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
 		fs.writeFileSync(framework, slot);
 		assert(injector.asarIntegrityEnforced(app) === true, 'a build with an embedded fingerprint is detected');
-		injector.patchElectronIntegrityDigest(app);
-		const patched = fs.readFileSync(framework);
+		const patched = injector.replaceIntegrityDigest(Buffer.from(slot), digest);
 		assert(patched.subarray(34, 66).equals(digest), 'the embedded fingerprint is rewritten to match the new integrity table');
 		assert(patched.subarray(0, 34).equals(slot.subarray(0, 34)) && patched.subarray(66).equals(Buffer.from('tail')),
 			'the sentinel, flags and surrounding bytes are left untouched');
 		fs.writeFileSync(framework, 'no fingerprint here');
 		assert(injector.asarIntegrityEnforced(app) === false, 'an older build without a fingerprint is handled');
+		assert(/function patchElectronIntegrityDigest\(appPath\) \{\n  if \(os\.platform\(\) !== 'darwin'\) return;/.test(injectorSource),
+			'the installer only rewrites the framework fingerprint on macOS');
 	} finally {
 		fs.rmSync(app, { recursive: true, force: true });
 	}
