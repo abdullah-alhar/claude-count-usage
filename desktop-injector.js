@@ -297,10 +297,12 @@ async function getMacDownloadUrl() {
   const json = JSON.parse(data);
   const releases = json.releases || [];
   if (releases.length === 0) throw new Error('Releases feed was empty');
-  const latest = releases[releases.length - 1];
-  const url = latest.updateTo && latest.updateTo.url;
-  const version = (latest.updateTo && latest.updateTo.version) || 'latest';
-  if (!url) throw new Error('Could not find download URL in releases feed');
+  const version = json.currentRelease;
+  const release = releases.find(entry => entry.updateTo?.version === version);
+  const url = release?.updateTo?.url;
+  if (!/^\d+(?:\.\d+)+$/.test(version) || !url || new URL(url).origin !== 'https://downloads.claude.ai') {
+    throw new Error('Cannot determine the current official Claude Desktop release.');
+  }
   return { url, version };
 }
 
@@ -317,28 +319,68 @@ async function getWindowsDownloadUrl(arch = 'x64') {
   });
 }
 
-function isBundleHealthy(appPath) {
-  if (os.platform() !== 'darwin') return true;
-  const squirrel = path.join(appPath, 'Contents', 'Frameworks', 'Squirrel.framework', 'Squirrel');
+const ANTHROPIC_SIGNATURE = 'anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW"';
+
+function signedByAnthropic(file, requirement = ANTHROPIC_SIGNATURE) {
+  return spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R=' + requirement, file]).status === 0;
+}
+
+function hasSignedMacUpdater(appPath) {
+  const frameworks = path.join(appPath, 'Contents', 'Frameworks');
+  return ['Squirrel.framework/Resources/ShipIt', 'Mantle.framework', 'ReactiveObjC.framework', 'Squirrel.framework']
+    .every(name => signedByAnthropic(path.join(frameworks, name)));
+}
+
+// Current Claude builds embed a SHA-256 fingerprint of the ElectronAsarIntegrity table in Anthropic's
+// signed Electron framework. Electron fails closed when the table no longer matches, so after changing
+// app.asar the fingerprint is rewritten and only the code that loads it is re-signed.
+function electronFrameworkBinary(appPath) {
+  return path.join(appPath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+}
+
+function asarIntegrityEnforced(appPath) {
+  const binary = electronFrameworkBinary(appPath);
   try {
-    if (fs.existsSync(squirrel) || (fs.lstatSync(squirrel) && fs.lstatSync(squirrel).isSymbolicLink())) {
-      fs.statSync(squirrel);
-      return true;
-    }
+    const slot = fs.readFileSync(binary).indexOf(INTEGRITY_SENTINEL);
+    return slot >= 0;
   } catch {
     return false;
   }
-  return true;
 }
 
-// Squirrel's ShipIt is what installs a downloaded Claude update. Installers before v1.5 deleted it to
-// keep updates from replacing the patched app, but Squirrel still downloads and verifies each update
-// and then launches ShipIt from that missing path: the main process crashes with
-// "NSInvalidArgumentException ... insertObject:atIndex: object cannot be nil", i.e. Claude quits
-// mid-task. A bundle without it is reinstalled from Anthropic so updates install normally again.
-function hasShipIt(appPath) {
-  if (os.platform() !== 'darwin') return true;
-  return fs.existsSync(path.join(appPath, 'Contents', 'Frameworks', 'Squirrel.framework', 'Resources', 'ShipIt'));
+const INTEGRITY_SENTINEL = Buffer.from('AGbevlPCksUGKNL8TSn7wGmJEuJsXb2A');
+
+function integrityTableDigest(appPath) {
+  const plist = path.join(appPath, 'Contents', 'Info.plist');
+  const result = spawnSync('/usr/bin/plutil', ['-extract', 'ElectronAsarIntegrity', 'json', '-o', '-', plist], { encoding: 'utf8' });
+  if (result.status !== 0) return null;
+  const table = JSON.parse(result.stdout);
+  const keys = Object.keys(table).sort();
+  if (!keys.length) return null;
+  return crypto.createHash('sha256').update(keys.map(key => key + table[key].algorithm + table[key].hash).join('')).digest();
+}
+
+function patchElectronIntegrityDigest(appPath) {
+  if (os.platform() !== 'darwin') return;
+  const digest = integrityTableDigest(appPath);
+  if (!digest) return;
+  const binaryPath = electronFrameworkBinary(appPath);
+  const binary = fs.readFileSync(binaryPath);
+  const slot = binary.indexOf(INTEGRITY_SENTINEL);
+  if (slot < 0) return;
+  if (binary[slot + 32] !== 1 || binary[slot + 33] !== 1) {
+    throw new Error('Unrecognized asar integrity fingerprint format in the Electron framework.');
+  }
+  const current = binary.subarray(slot + 34, slot + 66);
+  if (current.equals(digest)) return;
+  digest.copy(binary, slot + 34);
+  fs.writeFileSync(binaryPath, binary);
+  console.log('Updated the asar integrity fingerprint in Electron Framework.');
+}
+
+function macVersion(appPath) {
+  const result = spawnSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', path.join(appPath, 'Contents/Info.plist')], { encoding: 'utf8' });
+  return result.status === 0 ? result.stdout.trim() : '';
 }
 
 function isZipComplete(filePath) {
@@ -358,13 +400,13 @@ function isZipComplete(filePath) {
   }
 }
 
-async function downloadClaude(destDir = os.tmpdir()) {
+async function downloadClaude(destDir = os.tmpdir(), macRelease = null) {
   const plat = os.platform();
   const arch = os.arch() === 'arm64' ? 'arm64' : 'x64';
 
   if (plat === 'darwin') {
     console.log('Fetching latest Claude Desktop release info from Anthropic CDN...');
-    const { url, version } = await getMacDownloadUrl();
+    const { url, version } = macRelease || await getMacDownloadUrl();
     const dest = path.join(destDir, `Claude-${version}.zip`);
 
     if (isZipComplete(dest)) {
@@ -895,7 +937,8 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
 
   // Replace asar safely
   try {
-    safeReplaceAsar(tempAsarPath, asarPath);
+    if (os.platform() === 'darwin') fs.renameSync(tempAsarPath, asarPath);
+    else safeReplaceAsar(tempAsarPath, asarPath);
     console.log('Patched app.asar successfully.');
   } finally {
     if (fs.existsSync(tempAsarPath)) {
@@ -1460,37 +1503,37 @@ function stableDesignatedRequirement(appPath) {
   }
 }
 
+// Signs only the code that loads the modified framework and archive. Squirrel, Mantle and
+// ReactiveObjC keep Anthropic's signatures so ShipIt can still install Claude updates.
+function signMacNative(appPath) {
+  const frameworksDir = path.join(appPath, 'Contents', 'Frameworks');
+  const helpers = fs.readdirSync(frameworksDir).filter(name => name.endsWith('.app'));
+  console.log('Removing quarantine from modified code...');
+  execFileSync('xattr', ['-dr', 'com.apple.quarantine', appPath]);
+  for (const name of helpers) {
+    const codePath = path.join(frameworksDir, name);
+    const entitlements = withoutRestricted(readEntitlements(codePath) || DEFAULT_ENTITLEMENTS[name] || {});
+    signWithEntitlements(codePath, entitlements);
+    console.log(`Re-signed ${name}`);
+  }
+  const framework = path.join(frameworksDir, 'Electron Framework.framework');
+  execFileSync('codesign', ['--force', '--sign', '-', framework], { stdio: 'inherit' });
+  console.log('Re-signed Electron Framework.framework');
+  const entitlements = withoutRestricted(readEntitlements(appPath) || DEVICE_ENTITLEMENTS);
+  signWithEntitlements(appPath, entitlements, stableDesignatedRequirement(appPath));
+  execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
+  if (!hasSignedMacUpdater(appPath)) throw new Error('Claude updater components did not retain their Anthropic signatures.');
+  verifyInfoPlistHash(appPath, path.join(appPath, 'Contents', 'Resources', 'app.asar'));
+}
+
 function signMac(appPath) {
   if (os.platform() !== 'darwin') return;
 
-  // Read entitlements BEFORE re-signing: while Anthropic's signature is still on the binaries this
-  // is the exact official list (so new Claude versions carry over automatically).
-  const frameworksDir = path.join(appPath, 'Contents', 'Frameworks');
-  const helperApps = fs.readdirSync(frameworksDir).filter(name => name.endsWith('.app'));
-  const plan = [...helperApps.map(name => ({ name, codePath: path.join(frameworksDir, name) })), { name: '', codePath: appPath }]
-    .map(({ name, codePath }) => {
-      const live = readEntitlements(codePath);
-      const source = live ? 'current signature' : (DEFAULT_ENTITLEMENTS[name] ? 'built-in defaults' : 'none');
-      return { name, codePath, source, entitlements: withoutRestricted(live || DEFAULT_ENTITLEMENTS[name] || {}) };
-    });
-
-  console.log('Removing quarantine attributes...');
-  execFileSync('xattr', ['-cr', appPath], { stdio: 'inherit' });
-
-  console.log('Ad-hoc re-signing bundle:', appPath);
-  // Sign nested code before restoring helper and main app entitlements.
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
-
-  // Helpers first, main app last: the outer signature seals the nested ones. The main app is always
-  // re-signed here, even with no entitlements, so it gets the stable keychain requirement.
-  const mainRequirement = stableDesignatedRequirement(appPath);
-  for (const { name, codePath, source, entitlements } of plan) {
-    const isMain = name === '';
-    if (!Object.keys(entitlements).length && !isMain) continue;
-    signWithEntitlements(codePath, entitlements, isMain ? mainRequirement : null);
-    console.log(`Restored ${Object.keys(entitlements).length} entitlements on ${name || path.basename(appPath)} (from ${source})`);
-  }
-
+  // Only app.asar and Info.plist changed. Signing nested code breaks ShipIt's library validation.
+  const entitlements = withoutRestricted(readEntitlements(appPath) || DEVICE_ENTITLEMENTS);
+  execFileSync('xattr', ['-dr', 'com.apple.quarantine', appPath]);
+  signWithEntitlements(appPath, entitlements, stableDesignatedRequirement(appPath));
+  if (!hasSignedMacUpdater(appPath)) throw new Error('Claude updater components did not retain their Anthropic signatures.');
   verifyMacSignature(appPath, path.join(appPath, 'Contents', 'Resources', 'app.asar'));
 
   try {
@@ -1644,20 +1687,94 @@ function clearServiceWorkerCache() {
   for (const dir of cleared) console.log('Cleared cached service workers:', dir);
 }
 
+function macInstallAction(installed, latest, healthy) {
+  if (!installed) return 'download';
+  if (!/^\d+(?:\.\d+)+$/.test(installed)) throw new Error(`Unrecognized installed Claude version: ${installed}`);
+  const order = installed.localeCompare(latest, 'en', { numeric: true });
+  if (order > 0 && !healthy) throw new Error(`Cannot repair ${installed} from older release ${latest}. No downgrade performed.`);
+  return order < 0 || !healthy ? 'download' : 'reuse';
+}
+
+async function installMacDesktop(extensionDir) {
+  const release = await getMacDownloadUrl();
+  let appPath = MAC_APP_PATHS.find(p => fs.existsSync(p));
+  if (!appPath) {
+    try { fs.accessSync('/Applications', fs.constants.W_OK); appPath = MAC_APP_PATHS[0]; }
+    catch { appPath = MAC_APP_PATHS[1]; }
+  }
+  const parent = path.dirname(appPath);
+  fs.mkdirSync(parent, { recursive: true });
+  const stage = fs.mkdtempSync(path.join(parent, '.claude-count-install-'));
+  const candidate = path.join(stage, 'Claude.app');
+  const previous = path.join(stage, 'previous.app');
+  const asarRelative = 'Contents/Resources/app.asar';
+  const official = ANTHROPIC_SIGNATURE + ' and identifier "com.anthropic.claudefordesktop"';
+  const exists = fs.existsSync(appPath);
+  try {
+    if (exists) checkMacBundleOwner(appPath);
+    const version = exists ? macVersion(appPath) : null;
+    const patched = exists && isAsarPatched(path.join(appPath, asarRelative));
+    const healthy = exists && hasSignedMacUpdater(appPath) && (patched
+      ? spawnSync('codesign', ['--verify', '--deep', '--strict', appPath]).status === 0
+      : signedByAnthropic(appPath, official));
+    const action = macInstallAction(version, release.version, healthy);
+    console.log(`Claude Desktop: installed ${version || 'not found'}, official release ${release.version}.`);
+    if (action === 'download') {
+      const { filePath } = await downloadClaude(stage, release);
+      execFileSync('/usr/bin/ditto', ['-xk', filePath, stage]);
+      if (macVersion(candidate) !== release.version || !signedByAnthropic(candidate, official) || !hasSignedMacUpdater(candidate)) {
+        throw new Error('Downloaded Claude Desktop failed version or signature verification. Existing app was not replaced.');
+      }
+    } else {
+      console.log('Using the installed Claude Desktop build; no Desktop download needed.');
+      execFileSync('/usr/bin/ditto', [appPath, candidate]);
+    }
+    const asar = path.join(candidate, asarRelative);
+    const { alreadyPatched } = await patchAsar(asar, extensionDir);
+    if (!alreadyPatched) {
+      updateInfoPlistHash(candidate, asar);
+      patchElectronIntegrityDigest(candidate);
+      signMacNative(candidate);
+    }
+    if (!isAsarPatched(asar)) throw new Error('Tracker bootstrap verification failed.');
+    closeRunningClaude();
+    for (let i = 0; i < 50 && spawnSync('pgrep', ['-x', 'Claude']).status === 0; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (spawnSync('pgrep', ['-x', 'Claude']).status === 0) throw new Error('Please quit Claude Desktop before installing.');
+    if ((exists && macVersion(appPath) !== version) || exists !== fs.existsSync(appPath)) {
+      throw new Error('Claude Desktop changed during installation; run the installer again.');
+    }
+    if (!alreadyPatched) {
+      if (exists) fs.renameSync(appPath, previous);
+      try { fs.renameSync(candidate, appPath); }
+      catch (error) {
+        if (exists) fs.renameSync(previous, appPath);
+        throw error;
+      }
+    }
+    try {
+      installUserRuntime(extensionDir);
+    } catch (error) {
+      if (!alreadyPatched) {
+        fs.renameSync(appPath, candidate);
+        if (exists) fs.renameSync(previous, appPath);
+      }
+      throw error;
+    }
+    clearServiceWorkerCache();
+    if (!alreadyPatched) cleanupMacLeftovers(appPath);
+    if (fs.existsSync(previous)) fs.rmSync(previous, { recursive: true });
+    console.log(`Claude Count ${readExtensionVersion(extensionDir)} installed in ${appPath}.`);
+  } finally {
+    if (!fs.existsSync(previous)) fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
 async function cmdInstall(extensionDir) {
+  if (os.platform() === 'darwin') return installMacDesktop(extensionDir);
   closeRunningClaude();
   let install = locateClaude();
-
-  if (install && install.platform === 'darwin' && !isBundleHealthy(install.appPath)) {
-    console.log('Detected corrupted or broken app bundle (broken framework symlinks).');
-    console.log('Restoring clean official Claude Desktop bundle directly from Anthropic package...');
-    install = null;
-  } else if (install && install.platform === 'darwin' && !hasShipIt(install.appPath)) {
-    console.log("Claude Desktop's updater (ShipIt) was removed by an older version of this installer,");
-    console.log('which makes Claude crash when it downloads an update. Reinstalling the latest official');
-    console.log('Claude Desktop from Anthropic (your chats and settings are kept)...');
-    install = null;
-  }
 
   if (install && install.platform === 'win32' && install.protected) {
     console.log('Detected MSIX installation in WindowsApps (protected by system permissions).');
@@ -1698,21 +1815,10 @@ async function cmdInstall(extensionDir) {
   }
 
   console.log(`Patching ${install.asarPath} ...`);
-  const patchResult = await patchAsar(install.asarPath, extensionDir, () => {
-    if (install.platform === 'darwin') checkMacBundleAccess(install);
-  });
+  const patchResult = await patchAsar(install.asarPath, extensionDir);
   installUserRuntime(extensionDir);
   clearServiceWorkerCache();
 
-  if (install.platform === 'darwin') {
-    if (!patchResult.alreadyPatched) {
-      cleanupMacLeftovers(install.appPath);
-      updateInfoPlistHash(install.appPath, install.asarPath);
-      signMac(install.appPath);
-    } else {
-      console.log('App bundle unchanged; skipping re-sign.');
-    }
-  }
 
   if (install.platform === 'win32') {
     if (!patchResult.alreadyPatched) updateWindowsExeIntegrity(install.appPath, install.asarPath);
@@ -1727,26 +1833,16 @@ async function cmdInstall(extensionDir) {
 }
 
 async function cmdPatch(extensionDir) {
+  if (os.platform() === 'darwin') return installMacDesktop(extensionDir);
   closeRunningClaude();
   const install = locateClaude();
   if (!install) {
     throw new Error('Claude Desktop not found. Use "install" to automatically download and install it.');
   }
   if (install.protected) throw new Error('Open the standard installer to set up an editable Claude Desktop installation.');
-  const patchResult = await patchAsar(install.asarPath, extensionDir, () => {
-    if (install.platform === 'darwin') checkMacBundleAccess(install);
-  });
+  const patchResult = await patchAsar(install.asarPath, extensionDir);
   installUserRuntime(extensionDir);
   clearServiceWorkerCache();
-  if (install.platform === 'darwin') {
-    if (!patchResult.alreadyPatched) {
-      cleanupMacLeftovers(install.appPath);
-      updateInfoPlistHash(install.appPath, install.asarPath);
-      signMac(install.appPath);
-    } else {
-      console.log('App bundle unchanged; skipping re-sign.');
-    }
-  }
   if (install.platform === 'win32') {
     if (!patchResult.alreadyPatched) updateWindowsExeIntegrity(install.appPath, install.asarPath);
     setupWindowsShortcuts(install.appPath);
@@ -2019,5 +2115,8 @@ module.exports = {
   cmdDelete,
   cmdUpdate,
   installUserRuntime,
+  patchElectronIntegrityDigest,
+  signMacNative,
+  asarIntegrityEnforced,
   MARKER
 };

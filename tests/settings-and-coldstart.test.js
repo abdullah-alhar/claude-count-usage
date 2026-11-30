@@ -24,6 +24,7 @@
 const fs   = require('fs');
 const path = require('path');
 const vm   = require('vm');
+const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 
 const rootDir = path.join(__dirname, '..');
@@ -1261,14 +1262,10 @@ console.log('\n=== 17. signMac() restores entitlements (Cowork) ===');
 		'fallback entitlements contain nothing restricted');
 
 	const body = inj.match(/function signMac\(appPath\) \{([\s\S]*?)\n\}/)?.[1] || '';
-	const readAt = body.indexOf('readEntitlements(codePath)');
-	const deepAt = body.indexOf("'--deep'");
-	assert(readAt !== -1 && deepAt !== -1 && readAt < deepAt, 'entitlements are read before the bundle is re-signed');
-	assert(/signWithEntitlements\(codePath, entitlements[,)]/.test(body), 'each component is re-signed with its entitlements');
-	assert(/\{ name: '', codePath: appPath \}\]/.test(body), 'the main app is signed last (after its helpers)');
-	assert(/signWithEntitlements\(codePath, entitlements, isMain \? mainRequirement : null\)/.test(body)
-		&& /=designated => identifier /.test(inj),
-		'the main app gets a bundle-identifier requirement, so keychain trust survives re-signing (no black-screen prompt per update)');
+	assert(body.includes('readEntitlements(appPath)') && body.includes('signWithEntitlements(appPath, entitlements, stableDesignatedRequirement(appPath))'),
+		'the outer app retains supported entitlements and its stable keychain requirement');
+	assert(!body.includes("'--deep'") && !body.includes('helperApps') && body.includes('hasSignedMacUpdater(appPath)'),
+		'only the outer app is signed and updater dependencies are checked afterwards');
 }
 
 console.log('\n=== 18. Startup does not compete with claude.ai booting ===');
@@ -1289,11 +1286,16 @@ console.log('\n=== 18. Startup does not compete with claude.ai booting ===');
 console.log('\n=== 19. Claude Desktop: Squirrel updates install instead of crashing Claude ===');
 {
 	const injector = fs.readFileSync(path.join(rootDir, 'desktop-injector.js'), 'utf8');
-	assert((injector.match(/'Resources', 'ShipIt'\)/g) || []).length === 1 && /function hasShipIt[^}]*'Resources', 'ShipIt'\)/.test(injector),
-		'the installer no longer deletes ShipIt (Squirrel launched it from the missing path and crashed the main process)');
-	const install = injector.match(/async function cmdInstall\(extensionDir\) \{([\s\S]*?)\n\}/)?.[1] || '';
-	assert(/!hasShipIt\(install\.appPath\)\) \{[\s\S]*?install = null;/.test(install),
-		'an install whose ShipIt an older version removed is replaced with a fresh official Claude');
+	const decision = new Function('return ' + injector.match(/function macInstallAction[\s\S]*?\n\}/)[0])();
+	assert(decision(null, '7.37095.0', false) === 'download', 'missing Claude is installed');
+	assert(decision('2.2553.1', '7.37095.0', true) === 'download', 'a healthy old Claude must still update');
+	assert(decision('7.9.0', '7.10.0', true) === 'download', 'Desktop versions are compared numerically');
+	assert(decision('7.37095.0', '7.37095.0', false) === 'download', 'a damaged updater is repaired even at the current version');
+	assert(decision('7.37095.0', '7.37095.0', true) === 'reuse', 'a current healthy app needs no download');
+	assert(decision('8.1.0', '7.37095.0', true) === 'reuse', 'a newer healthy install is not downgraded');
+	let refused = false;
+	try { decision('8.1.0', '7.37095.0', false); } catch { refused = true; }
+	assert(refused, 'a broken newer install cannot be repaired with an older download');
 	const cleanup = injector.match(/function cleanupMacLeftovers\(appPath\) \{([\s\S]*?)\n\}/)?.[1] || '';
 	assert(cleanup && !/Squirrel\.framework/.test(cleanup), 'leftover cleanup leaves the Squirrel framework alone');
 	const wrapper = injector.slice(injector.indexOf('function generateWrapperSource'), injector.indexOf('// ─── Process & Lock Management'));
@@ -1301,6 +1303,45 @@ console.log('\n=== 19. Claude Desktop: Squirrel updates install instead of crash
 	assert(/autoUpdater\.once\('update-downloaded'/.test(runtime), 'the runtime tells the user to re-run the installer once an update is downloaded');
 	assert(!/autoUpdater\.(checkForUpdates|quitAndInstall)\s*=/.test(runtime), 'the wrapper does not disable Claude\'s own updater');
 	assert(/wrapper-runtime\.js/.test(wrapper), 'the asar bootstrap loads the updateable runtime from the user folder');
+}
+
+console.log('\n=== 19b. Claude asar integrity fingerprint is updated, not ignored ===');
+{
+	const os = require('os');
+	const injector = require(path.join(rootDir, 'desktop-injector.js'));
+	const injectorSource = fs.readFileSync(path.join(rootDir, 'desktop-injector.js'), 'utf8');
+	const app = fs.mkdtempSync(path.join(os.tmpdir(), 'ccu-integrity-'));
+	const contents = path.join(app, 'Contents');
+	const table = { 'Resources/app.asar': { algorithm: 'SHA256', hash: 'a'.repeat(64) }, 'Resources/ion-dist.asar': { algorithm: 'SHA256', hash: 'b'.repeat(64) } };
+	try {
+		fs.mkdirSync(path.join(contents, 'Frameworks', 'Electron Framework.framework'), { recursive: true });
+		fs.writeFileSync(path.join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ElectronAsarIntegrity</key><dict>` +
+			Object.entries(table).map(([k, v]) => `<key>${k}</key><dict><key>algorithm</key><string>${v.algorithm}</string><key>hash</key><string>${v.hash}</string></dict>`).join('') +
+			`</dict></dict></plist>`);
+		const digest = crypto.createHash('sha256').update(Object.keys(table).sort().map(k => k + table[k].algorithm + table[k].hash).join('')).digest();
+		const sentinel = Buffer.from('AGbevlPCksUGKNL8TSn7wGmJEuJsXb2A');
+		const slot = Buffer.concat([sentinel, Buffer.from([1, 1]), Buffer.alloc(32, 0x11), Buffer.from('tail')]);
+		const framework = path.join(contents, 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+		fs.writeFileSync(framework, slot);
+		assert(injector.asarIntegrityEnforced(app) === true, 'a build with an embedded fingerprint is detected');
+		injector.patchElectronIntegrityDigest(app);
+		const patched = fs.readFileSync(framework);
+		assert(patched.subarray(34, 66).equals(digest), 'the embedded fingerprint is rewritten to match the new integrity table');
+		assert(patched.subarray(0, 34).equals(slot.subarray(0, 34)) && patched.subarray(66).equals(Buffer.from('tail')),
+			'the sentinel, flags and surrounding bytes are left untouched');
+		fs.writeFileSync(framework, 'no fingerprint here');
+		assert(injector.asarIntegrityEnforced(app) === false, 'an older build without a fingerprint is handled');
+	} finally {
+		fs.rmSync(app, { recursive: true, force: true });
+	}
+	const body = injectorSource.match(/async function installMacDesktop[\s\S]*?\n\}/)?.[0] || '';
+	const plistAt = body.indexOf('updateInfoPlistHash(candidate, asar)');
+	const digestAt = body.indexOf('patchElectronIntegrityDigest(candidate)');
+	const signAt = body.indexOf('signMacNative(candidate)');
+	assert(plistAt !== -1 && digestAt > plistAt && signAt > digestAt, 'plist hash, then fingerprint, then native signing run in order');
+	const signing = injectorSource.match(/function signMacNative[\s\S]*?\n\}/)?.[0] || '';
+	assert(signing.includes('hasSignedMacUpdater(appPath)') && signing.includes('Electron Framework.framework'),
+		'native signing re-signs the framework and then verifies Claude\'s updater kept its vendor signatures');
 }
 
 console.log('\n=== 20. Claude Desktop: the completion-stream watcher actually runs ===');
