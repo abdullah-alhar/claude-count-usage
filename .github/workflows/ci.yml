@@ -12,36 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Generate shared twins
-        run: node scripts/build-dataclasses.js
-
-      - name: Run test suite
-        run: npm test
-
-      - name: Build the update package
-        run: node scripts/build-package.js
-
-      - name: Smoke-load the installer modules
-        run: node -e "require('./ccu-update.js'); require('./desktop-injector.js'); console.log('modules load')"
-
-  # macOS hosted runners queue for a long time on private repositories, which left
-  # every pull request check pending. The suite is platform-independent, so the
-  # automatic matrix above still covers the macOS code paths on Linux and Windows.
-  # Run this job on demand: Actions -> CI -> Run workflow.
-  test-macos:
-    name: Tests (macOS)
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
