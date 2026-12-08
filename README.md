@@ -96,7 +96,7 @@ Version 1.8.0 checks Claude Desktop's official release before patching, installs
 
 ## Building an update
 
-`scripts/build-package.js` builds `ccu-extension.zip`, `scripts/build-migration-installers.sh` builds the two graphical installer ZIPs, and `scripts/make-manifest.js` writes `latest.json` for existing updaters. Run the Release workflow manually to stage a draft. Pushing a matching `v*` tag publishes after the workflow verifies the local package and the digests GitHub reports for the uploaded assets.
+`scripts/build-package.js` builds `ccu-extension.zip`, `scripts/build-migration-installers.sh` builds the two graphical installer ZIPs, and `scripts/make-manifest.js` writes `latest.json` for existing updaters. Run the Release workflow manually to build and publish a release, or push a matching `v*` tag. Either path verifies the local package and the digests GitHub reports for the uploaded assets before publishing.
 
 ## Features
 

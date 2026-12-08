@@ -100,7 +100,6 @@ jobs:
           node scripts/verify-release.js dist "$RELEASE_JSON"
 
       - name: Publish verified release
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "$RELEASE_TAG" --draft=false --latest
