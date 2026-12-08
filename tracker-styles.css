@@ -362,6 +362,11 @@
     max-height: calc(100vh - 16px);
     border-radius: 14px;
     border: 1px solid var(--ut-hairline);
+    /* Current Claude builds no longer ship the old bg-bg-100 utility, so the panel paints its own
+       solid black surface. Text is forced light because the background no longer follows the
+       light/dark tokens. */
+    background-color: #000;
+    color: #f5f5f5;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
     z-index: 100000;
     font-size: 13px;

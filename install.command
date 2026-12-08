@@ -87,7 +87,23 @@ log "Extension ready"
 # ── 4. Close Claude & Run Injector ───────────────────────────
 
 info "Installing into Claude Desktop..."
-node "$EXT_DIR/desktop-injector.js" install "$EXT_DIR"
+# Tee the injector output to a log so a failure can be reported from it, while leaving the
+# node error (including any crash-evidence path) on screen.
+node "$EXT_DIR/desktop-injector.js" install "$EXT_DIR" 2>&1 | tee "$HOME/ccu-install.log"
+INSTALL_STATUS=${PIPESTATUS[0]}
+
+if [ "$INSTALL_STATUS" -ne 0 ]; then
+  # No clear here: the node error (including any crash-evidence path) must stay on screen.
+  echo ""
+  if grep -qi "to your previous Claude.app" "$HOME/ccu-install.log" 2>/dev/null; then
+    warn "Your previous Claude.app was restored"
+  fi
+  echo -e "${RED}${BOLD}Installation failed.${NC}"
+  echo "  The error above was left on screen, including the crash-evidence path if one was written."
+  echo "  Full log: $HOME/ccu-install.log"
+  pause
+  exit 1
+fi
 
 # ── 5. Restart Claude Desktop ─────────────────────────────────
 

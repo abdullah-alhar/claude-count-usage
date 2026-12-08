@@ -59,10 +59,6 @@ const sseUsageCache = new StoredMap("sseUsage");
 // actually decides whether it still means anything - see applySseUsageFallback.
 const SSE_USAGE_TTL = 8 * 24 * 60 * 60 * 1000;
 
-// Rate limiter for recheckTierForEmptyUsage, not a cache of anything - the value is just a marker.
-const tierRecheckCache = new StoredMap("tierRechecks");
-const TIER_RECHECK_TTL = 60 * 60 * 1000;
-
 // One window's worth of merge. Two rules, both about not losing information:
 //
 // A payload that omits a window must not erase what an earlier one told us about it, so an absent
@@ -85,21 +81,11 @@ function mergeSseWindow(previous, incoming) {
 
 // Called from background.js when the completion stream reports usage.
 //
-// Only ever written on the free plan, which is the only plan that reads it back. A snapshot taken
-// on a paid plan describes different windows against different caps, and a paid weekly window stays
-// live for seven days under the eight-day TTL - so if a subscription lapsed, the fallback would
-// serve the old plan's utilization and reset times as free-plan usage until another message
-// replaced them. Not writing them at all makes "this cache holds free-plan data" true by
-// construction, rather than something the read side has to police.
-//
-// The tier read is the 24h-cached org record, so this is normally free. It does mean the first
-// message after a lapse is not stored (the record still says paid); the recheck below corrects the
-// tier, and the message after that lands.
+// Stored for every tier: a paid /usage that fails would otherwise leave the bars empty even though
+// the completion stream just told us the real windows. The snapshot is only consulted when /usage
+// reports no limits (see applySseUsageFallback), so a healthy response always wins.
 export async function storeSseUsage(api, limits) {
 	if (!api?.orgId || !limits) return;
-
-	const tier = await api.getSubscriptionTier();
-	if (tier !== 'claude_free') return;
 
 	const orgId = api.orgId;
 	const previous = await sseUsageCache.get(orgId) || {};
@@ -110,43 +96,13 @@ export async function storeSseUsage(api, limits) {
 	await Log("Stored stream usage for:", orgId, limits);
 }
 
-// Guards one edge case: a subscription that ended. getOrgInfo caches the org record - and with it
-// the tier - for 24 hours, and the ONLY thing that forces a refresh is the user visiting the
-// billing page (background.js, onBeforeRequestHandler). So a plan that lapses leaves the tier
-// reading paid for up to a day, during which /usage has already switched to the free plan's empty
-// response. Without this the account would sit staring at the empty usage UI for the rest of that
-// day - precisely the state the free-plan fallback exists to prevent.
-//
-// Throttled because the condition does not clear itself when the tier really is paid: an empty
-// /usage on a genuinely paid account is unexpected rather than impossible, and getUsageData runs on
-// every message and every heartbeat, so an unthrottled recheck would turn one odd response into an
-// app_start fetch per call. Returns null while throttled, which reads as "not free" at the caller.
-async function recheckTierForEmptyUsage(api) {
-	if (!api || await tierRecheckCache.has(api.orgId)) return null;
-
-	// Marked before the fetch, so a failure throttles too rather than retrying in a tight loop.
-	await tierRecheckCache.set(api.orgId, true, TIER_RECHECK_TTL);
-	const tier = await api.getSubscriptionTier(true);
-	await Log("Empty /usage on a non-free tier, re-resolved as:", tier);
-	return tier;
-}
-
 // claude.ai reports no limits at all on the free plan - /usage answers 200 with every field null
 // and an empty `limits` array - while the completion stream still carries real 5h and 7d windows.
-// Stand the stored stream snapshot in when, and only when, the endpoint gave us nothing.
-//
-// Gated to claude_free deliberately. On any other tier an empty /usage means something unexpected
-// happened, and quietly serving a snapshot of unknown age would hide that rather than surface it.
+// Stand the stored stream snapshot in when the endpoint gave us nothing, on any tier: a paid
+// /usage that failed is indistinguishable from "nothing reported" here, and showing the stream's
+// own reading beats an empty box.
 async function applySseUsageFallback(usageData, api) {
-	if (!usageData.hasNoReportedUsage()) return;
-
-	if (usageData.subscriptionTier !== 'claude_free') {
-		const tier = await recheckTierForEmptyUsage(api);
-		if (tier !== 'claude_free') return;
-		// The org record was stale, so the tier on the object is too. Correct it before anything
-		// downstream reads it - ESTIMATED_CAPS, the default model and the sidebar notice all key off it.
-		usageData.subscriptionTier = tier;
-	}
+	if (usageData.getActiveLimits().length > 0) return;
 
 	const stored = await sseUsageCache.get(usageData.orgId);
 	if (!stored) return;
@@ -182,21 +138,10 @@ class ClaudeAPI {
 	}
 
 	// Core methods
-	// KNOWN: response.ok is not checked, so an HTTP error that returns a JSON body is parsed and
-	// handed back as if it were data. Network failures reject and propagate; HTTP failures do not.
-	//
-	// It bites hardest on /usage, where a 4xx/5xx error body has no `limits` and therefore becomes a
-	// UsageData with every limit null - indistinguishable from the free plan's genuinely empty
-	// response. The UI accounts for that rather than pretending it cannot happen: a non-free account
-	// with no limits is told "Usage data unavailable" instead of "no limits reported", since a failed
-	// read is the likelier cause (see renderNotice in content-components/usage_ui.js). The free-plan
-	// fallback is unaffected either way - it only ever adds limits where there were none.
-	//
-	// Not fixed here because it is a behaviour change across every endpoint, and some callers rely on
-	// the current shape - getOrgInfo catches and returns null, which getSubscriptionTier then reads
-	// as claude_free. If it is ever tightened, throwing on !ok is the right move and callers already
-	// tolerate it: every getUsageData() caller either try/catches or runs inside a wrapper that does,
-	// because a network failure already takes exactly that path.
+	// HTTP failures throw rather than being parsed and handed back as data. An error body has no
+	// `limits`, so it used to become a UsageData with every limit null - indistinguishable from the
+	// free plan's genuinely empty response. Callers that can tolerate a missing read (getOrgInfo,
+	// getCredits users) catch this; the usage UI now surfaces it as a failed fetch instead.
 	async getRequest(endpoint) {
 		const response = await this.fetchImpl(`${this.baseUrl}${endpoint}`, {
 			headers: {
@@ -204,6 +149,11 @@ class ClaudeAPI {
 			},
 			method: 'GET'
 		});
+		if (!response.ok) {
+			const err = new Error(`HTTP ${response.status} for ${endpoint}`);
+			err.status = response.status;
+			throw err;
+		}
 		return response.json();
 	}
 
@@ -246,7 +196,7 @@ class ClaudeAPI {
 			if (!usageLimitsResponse || usageLimitsResponse.error) {
 				throw new Error(usageLimitsResponse?.error?.message || 'Usage response contains error');
 			}
-			const subscriptionTier = await this.getSubscriptionTier().catch(() => 'claude_free');
+			const subscriptionTier = await this.getSubscriptionTier().catch(() => 'unknown');
 			let creditsResponse = null;
 			if (usageLimitsResponse.spend?.enabled || usageLimitsResponse.extra_usage?.is_enabled) {
 				creditsResponse = await this.getCredits().catch(() => null);
@@ -270,6 +220,7 @@ class ClaudeAPI {
 				fetchSuccess: false,
 				errorDetails: err.message || String(err)
 			});
+			await applySseUsageFallback(errorUsage, this);
 			return errorUsage;
 		}
 	}
@@ -374,13 +325,17 @@ class ClaudeAPI {
 	async getOrgInfo(skipCache = false) {
 		try {
 			const cached = await subscriptionTiersCache.get(this.orgId);
-			if (cached && !skipCache && typeof cached === 'object' && cached.capabilities) return cached;
+			if (cached && !skipCache && typeof cached === 'object' && Array.isArray(cached.capabilities)) return cached;
 			const appStartData = await this.getRequest(`/bootstrap/${this.orgId}/app_start?statsig_hashing_algorithm=djb2`);
 			const memberships = appStartData.account?.memberships || [];
 			const org = memberships.find(membership => membership.organization.uuid === this.orgId)?.organization;
 
 			// Personal orgs are named after the account email; keep that out of shareable debug logs.
 			await Log("Fetched org info for:", this.orgId, org?.name?.replace(/[^\s@]+@[^\s@']+/g, '[email]'));
+			if (!org || !Array.isArray(org.capabilities)) {
+				await Log("warn", "Org info missing capabilities; not caching:", this.orgId);
+				return null;
+			}
 			await subscriptionTiersCache.set(this.orgId, org, 24 * 60 * 60 * 1000);
 			return org;
 		} catch (error) {
@@ -391,11 +346,12 @@ class ClaudeAPI {
 
 	async getSubscriptionTier(skipCache = false) {
 		const org = await this.getOrgInfo(skipCache);
-		if (!org) return "claude_free";
+		if (!org || !Array.isArray(org.capabilities)) return "unknown";
 
 		// Tiers are... really weird now. I'm using a combination of many indicators to try and determine the right one.
-		const hasMaxCapability = org.capabilities.includes("claude_max");
-		const hasProCapability = org.capabilities.includes("claude_pro");
+		const capabilities = org.capabilities || [];
+		const hasMaxCapability = capabilities.includes("claude_max");
+		const hasProCapability = capabilities.includes("claude_pro");
 		const hasRavenType = !!org.raven_type // Just true if it's non-null, Raven = Claude Team
 		const rateLimitTier = org?.rate_limit_tier || "default_claude_ai";
 		// default_claude_ai is free AND pro, because of course it's weird
@@ -469,8 +425,13 @@ class MessageAPI {
 			const uri = sync.config?.uri;
 			if (!uri) return "";
 
-			const response = await this.api.getGoogleDriveDocument(uri);
-			return response?.text || "";
+			try {
+				const response = await this.api.getGoogleDriveDocument(uri);
+				return response?.text || "";
+			} catch (error) {
+				await Log("warn", "Failed to fetch Google Drive document:", error);
+				return "";
+			}
 		}
 		else if (syncType === "github") {
 			try {
@@ -1011,7 +972,12 @@ class ConversationAPI {
 		// full price to all four figures, while requestData and the branch-switch handler multiplied
 		// them by CACHING_MULTIPLIER and never touched the future figures at all. Same conversation,
 		// different cost depending on how you arrived at it.
-		const profileTokens = await this.api.getProfileTokens();
+		let profileTokens = 0;
+		try {
+			profileTokens = await this.api.getProfileTokens();
+		} catch (error) {
+			await Log("warn", "Failed to fetch profile tokens:", error);
+		}
 		lengthTokens += profileTokens;
 		// Preferences sit in the system-prompt prefix, right next to BASE_SYSTEM_PROMPT_LENGTH, which
 		// this function already prices at CACHING_MULTIPLIER. Once anything is cached they are too,

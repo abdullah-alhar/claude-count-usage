@@ -350,14 +350,33 @@ function asarIntegrityEnforced(appPath) {
 
 const INTEGRITY_SENTINEL = Buffer.from('AGbevlPCksUGKNL8TSn7wGmJEuJsXb2A');
 
-function integrityTableDigest(appPath) {
+function readIntegrityTable(appPath) {
   const plist = path.join(appPath, 'Contents', 'Info.plist');
   const result = spawnSync('/usr/bin/plutil', ['-extract', 'ElectronAsarIntegrity', 'json', '-o', '-', plist], { encoding: 'utf8' });
-  if (result.status !== 0) return null;
-  const table = JSON.parse(result.stdout);
+  if (result.status !== 0 || !result.stdout) return null;
+  try {
+    const table = JSON.parse(result.stdout);
+    return table && typeof table === 'object' ? table : null;
+  } catch {
+    return null;
+  }
+}
+
+// `overrides` lets a caller hash an older version of the table (e.g. with the pre-patch app.asar
+// hash) so the fingerprint that build embedded can be located.
+function integrityTableDigestFromTable(table, overrides = null) {
+  if (!table) return null;
   const keys = Object.keys(table).sort();
   if (!keys.length) return null;
-  return crypto.createHash('sha256').update(keys.map(key => key + table[key].algorithm + table[key].hash).join('')).digest();
+  return crypto.createHash('sha256').update(keys.map(key => {
+    const entry = table[key];
+    const hash = overrides && overrides[key] ? overrides[key] : entry.hash;
+    return key + entry.algorithm + hash;
+  }).join('')).digest();
+}
+
+function integrityTableDigest(appPath, overrides = null) {
+  return integrityTableDigestFromTable(readIntegrityTable(appPath), overrides);
 }
 
 function replaceIntegrityDigest(binary, digest) {
@@ -370,16 +389,79 @@ function replaceIntegrityDigest(binary, digest) {
   return binary;
 }
 
-function patchElectronIntegrityDigest(appPath) {
-  if (os.platform() !== 'darwin') return;
-  const digest = integrityTableDigest(appPath);
-  if (!digest) return;
+// Older builds may embed either the 64-character asar header hash as plain text or the raw
+// 32-byte sha256 of the integrity table. Rewrite whichever encoding is present, in place.
+function applyEmbeddedIntegrityFingerprint(binary, { digest, oldHash = null, newHeaderHash = null, oldTableDigest = null } = {}) {
+  const slot = binary.indexOf(INTEGRITY_SENTINEL);
+  if (slot >= 0) {
+    if (binary[slot + 32] !== 1 || binary[slot + 33] !== 1) {
+      throw new Error('Unrecognized asar integrity fingerprint format in the Electron framework.');
+    }
+    if (digest && !binary.subarray(slot + 34, slot + 66).equals(digest)) digest.copy(binary, slot + 34);
+    return { binary, replaced: true, mode: 'sentinel' };
+  }
+
+  let replaced = false;
+  if (oldHash && newHeaderHash && oldHash !== newHeaderHash) {
+    const oldBuf = Buffer.from(oldHash, 'ascii');
+    const newBuf = Buffer.from(newHeaderHash, 'ascii');
+    if (oldBuf.length === newBuf.length) {
+      let pos = 0;
+      while ((pos = binary.indexOf(oldBuf, pos)) !== -1) {
+        newBuf.copy(binary, pos);
+        replaced = true;
+        pos += oldBuf.length;
+      }
+    }
+  }
+  if (oldTableDigest && digest) {
+    let pos = 0;
+    while ((pos = binary.indexOf(oldTableDigest, pos)) !== -1) {
+      digest.copy(binary, pos);
+      replaced = true;
+      pos += oldTableDigest.length;
+    }
+  }
+  return { binary, replaced, mode: replaced ? 'embedded' : 'none' };
+}
+
+// Fails closed: without the new fingerprint the signed app aborts at launch ("quit unexpectedly").
+// Tests call this directly so they can exercise it on any platform.
+function patchElectronIntegrityDigestUnchecked(appPath, oldHash = null, tableOverride = null) {
+  const table = tableOverride || readIntegrityTable(appPath);
+  const digest = integrityTableDigestFromTable(table);
+  if (!digest) throw new Error('Cannot read ElectronAsarIntegrity from Info.plist');
+
   const binaryPath = electronFrameworkBinary(appPath);
   const binary = fs.readFileSync(binaryPath);
-  const slot = binary.indexOf(INTEGRITY_SENTINEL);
-  if (slot < 0 || binary.subarray(slot + 34, slot + 66).equals(digest)) return;
-  fs.writeFileSync(binaryPath, replaceIntegrityDigest(binary, digest));
-  console.log('Updated the asar integrity fingerprint in Electron Framework.');
+  const appAsarKey = 'Resources/app.asar';
+  const newHeaderHash = table[appAsarKey]?.hash || null;
+  const oldTableDigest = (oldHash && table[appAsarKey])
+    ? integrityTableDigestFromTable(table, { [appAsarKey]: oldHash })
+    : null;
+
+  const result = applyEmbeddedIntegrityFingerprint(binary, {
+    digest,
+    oldHash: typeof oldHash === 'string' ? oldHash : null,
+    newHeaderHash,
+    oldTableDigest
+  });
+
+  if (!result.replaced) {
+    console.log('No embedded integrity fingerprint in this Claude build');
+    return result;
+  }
+
+  fs.writeFileSync(binaryPath, result.binary);
+  console.log(result.mode === 'sentinel'
+    ? 'Updated the asar integrity fingerprint in Electron Framework.'
+    : 'Updated the embedded asar integrity fingerprint in Electron Framework.');
+  return result;
+}
+
+function patchElectronIntegrityDigest(appPath, oldHash = null) {
+  if (os.platform() !== 'darwin') return;
+  return patchElectronIntegrityDigestUnchecked(appPath, oldHash);
 }
 
 function macVersion(appPath) {
@@ -654,22 +736,58 @@ require(${JSON.stringify(relativeMainPath)});
 
 // ─── Process & Lock Management ──────────────────────────────
 
-function closeRunningClaude() {
+function sleepSync(ms) {
   try {
-    if (os.platform() === 'win32') {
-      execFileSync('taskkill', ['/f', '/im', 'Claude.exe'], { stdio: 'ignore', windowsHide: true });
-    } else if (os.platform() === 'darwin') {
-      execFileSync('pkill', ['-x', 'Claude'], { stdio: 'ignore' });
-    }
-  } catch {}
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {}
+  }
+}
+
+function isClaudeRunning() {
+  if (os.platform() === 'darwin') {
+    return spawnSync('pgrep', ['-x', 'Claude'], { stdio: 'ignore' }).status === 0;
+  }
+  return false;
+}
+
+function waitForClaudeToExit(timeoutMs) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (!isClaudeRunning()) return true;
+    sleepSync(100);
+  }
+  return !isClaudeRunning();
+}
+
+// Closing must be reliable before the signed bundle is renamed/replaced. Claude ignores SIGTERM
+// often enough that the old single pkill left it running and the installer failed with "Please
+// quit Claude Desktop". Ask nicely, wait, then force-kill it and any Electron helpers.
+function closeRunningClaude() {
   if (os.platform() === 'win32') {
     try {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800);
-    } catch {
-      const end = Date.now() + 800;
-      while (Date.now() < end) {}
-    }
+      execFileSync('taskkill', ['/f', '/im', 'Claude.exe'], { stdio: 'ignore', windowsHide: true });
+    } catch {}
+    sleepSync(800);
+    return;
   }
+  if (os.platform() !== 'darwin') return;
+
+  try {
+    execFileSync('pkill', ['-x', 'Claude'], { stdio: 'ignore' });
+  } catch {}
+  if (waitForClaudeToExit(5000)) return;
+
+  try {
+    execFileSync('pkill', ['-9', '-x', 'Claude'], { stdio: 'ignore' });
+  } catch {}
+  for (const pattern of ['Claude Helper', 'Claude.app/Contents/MacOS/Claude']) {
+    try {
+      execFileSync('pkill', ['-9', '-f', pattern], { stdio: 'ignore' });
+    } catch {}
+  }
+  waitForClaudeToExit(5000);
 }
 
 function safeReplaceAsar(tempAsarPath, asarPath) {
@@ -717,6 +835,13 @@ function safeReplaceAsar(tempAsarPath, asarPath) {
 
 // ─── Surgical ASAR Patcher ──────────────────────────────────
 
+function asarBackupPath(asarPath) {
+  if (os.platform() === 'darwin') {
+    return path.join(updater.ccuRoot(), 'backup', 'app.asar.original');
+  }
+  return asarPath + '.bak';
+}
+
 async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
   if (!fs.existsSync(asarPath)) throw new Error(`No app.asar at ${asarPath}`);
   if (!fs.existsSync(extensionDir)) throw new Error(`Extension dir not found at ${extensionDir}`);
@@ -729,7 +854,8 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
     const candidateBackups = [
       asarPath + '.original',
       asarPath + '.bak',
-      asarPath + '.backup'
+      asarPath + '.backup',
+      asarBackupPath(asarPath)
     ];
     let recovered = false;
     for (const backupFile of candidateBackups) {
@@ -926,9 +1052,11 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
     fs.closeSync(outFd);
   }
 
-  // Backup original asar once
-  const backupAsar = asarPath + '.bak';
+  // Backup original asar once. On macOS keep it out of the signed bundle (the 200+ MB file would
+  // otherwise sit inside Claude.app and be re-signed along with it).
+  const backupAsar = asarBackupPath(asarPath);
   if (!fs.existsSync(backupAsar)) {
+    fs.mkdirSync(path.dirname(backupAsar), { recursive: true });
     const origCandidate = asarPath + '.original';
     if (fs.existsSync(origCandidate) && tryLoadAsar(origCandidate)) {
       console.log('Creating safety backup from clean original:', backupAsar);
@@ -1131,7 +1259,8 @@ function unpatchAsar(asarPath) {
   const candidateBackups = [
     asarPath + '.original',
     asarPath + '.bak',
-    asarPath + '.backup'
+    asarPath + '.backup',
+    asarBackupPath(asarPath)
   ];
   let backupToRestore = null;
   for (const candidate of candidateBackups) {
@@ -1363,6 +1492,20 @@ function checkMacBundleAccess({ appPath, asarPath }) {
   }
 }
 
+function readInfoPlistHash(appPath) {
+  try {
+    const infoPlist = path.join(appPath, 'Contents', 'Info.plist');
+    const value = execFileSync('/usr/libexec/PlistBuddy', [
+      '-c',
+      'Print :ElectronAsarIntegrity:Resources/app.asar:hash',
+      infoPlist
+    ], { encoding: 'utf8' }).trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+}
+
 function updateInfoPlistHash(appPath, asarPath) {
   if (os.platform() !== 'darwin') return;
   const infoPlist = path.join(appPath, 'Contents', 'Info.plist');
@@ -1370,6 +1513,9 @@ function updateInfoPlistHash(appPath, asarPath) {
     throw new Error(`Info.plist not found at ${infoPlist}`);
   }
 
+  // Captured before the write: older builds embed this value, and patchElectronIntegrityDigest
+  // needs it to find the fingerprint that must be rewritten.
+  const oldHash = readInfoPlistHash(appPath);
   const headerHash = computeAsarHeaderHash(asarPath);
   console.log(`Updating ElectronAsarIntegrity in Info.plist to: ${headerHash}`);
 
@@ -1396,6 +1542,7 @@ function updateInfoPlistHash(appPath, asarPath) {
   }
 
   verifyInfoPlistHash(appPath, asarPath);
+  return oldHash;
 }
 
 function verifyInfoPlistHash(appPath, asarPath) {
@@ -1699,13 +1846,120 @@ function macInstallAction(installed, latest, healthy) {
   return order < 0 || !healthy ? 'download' : 'reuse';
 }
 
+function captureCommand(command, args) {
+  try {
+    const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+    return `${result.stdout || ''}${result.stderr || ''}`.trim();
+  } catch (error) {
+    return `Could not run ${command}: ${error.message}`;
+  }
+}
+
+// A launch that aborts inside Electron (integrity mismatch, a broken signature) exits before any
+// window appears, which the installer used to report as success. Start the new bundle once, watch
+// it and its log, then kill it. Staying alive counts as success: on a first install Claude may be
+// waiting behind the "Claude Safe Storage" keychain prompt, which is not a launch failure.
+async function launchSelfTest(appPath) {
+  if (os.platform() !== 'darwin') return { ok: true, exitCode: null, signal: null, log: '', skipped: true };
+  if (process.env.CCU_SKIP_SELFTEST === '1') {
+    console.warn('Skipping the Claude launch self-test (CCU_SKIP_SELFTEST=1).');
+    return { ok: true, exitCode: null, signal: null, log: '', skipped: true };
+  }
+
+  const executable = path.join(appPath, 'Contents', 'MacOS', 'Claude');
+  if (!fs.existsSync(executable)) {
+    return { ok: false, exitCode: null, signal: null, log: `Missing executable: ${executable}` };
+  }
+
+  closeRunningClaude();
+  for (let i = 0; i < 50 && spawnSync('pgrep', ['-x', 'Claude']).status === 0; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  if (spawnSync('pgrep', ['-x', 'Claude']).status === 0) {
+    return { ok: false, exitCode: null, signal: null, log: 'Claude was still running; the launch self-test could not start.' };
+  }
+
+  const logPath = path.join(os.tmpdir(), `ccu-launch-${process.pid}-${Date.now()}.log`);
+  const fd = fs.openSync(logPath, 'w');
+  let child;
+  try {
+    child = spawn(executable, [], { detached: true, stdio: ['ignore', fd, fd] });
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  let spawnError = null;
+  child.once('error', (error) => { spawnError = error; });
+  child.unref();
+
+  await new Promise(resolve => setTimeout(resolve, 12000));
+
+  const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+  const alive = !spawnError && child.exitCode === null && child.signalCode === null;
+  const fatal = /FATAL|Integrity|Check failed|Trace\/BPT|Assertion/.test(log);
+  const exitCode = child.exitCode;
+  const signal = child.signalCode;
+
+  try { spawnSync('pkill', ['-f', `${appPath}/Contents`], { stdio: 'ignore' }); } catch {}
+  for (let i = 0; i < 50 && spawnSync('pgrep', ['-f', `${appPath}/Contents`]).status === 0; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  try { fs.rmSync(logPath, { force: true }); } catch {}
+
+  return { ok: alive && !fatal, exitCode, signal, log };
+}
+
+function saveCrashEvidence(appPath, selfTestResult) {
+  const evidencePath = path.join(os.homedir(), 'ccu-install-crash.log');
+  const sections = [];
+
+  sections.push('=== macOS version ===\n' + captureCommand('sw_vers', []));
+  sections.push('=== Architecture ===\n' + captureCommand('uname', ['-m']));
+  sections.push('=== Claude version ===\n' + (macVersion(appPath) || 'unknown'));
+  sections.push('=== codesign details ===\n' + captureCommand('codesign', ['-dvvv', '--entitlements', '-', appPath]));
+  sections.push('=== codesign verify ===\n' + captureCommand('codesign', ['--verify', '--deep', '--strict', '--verbose=4', appPath]));
+  sections.push('=== Launch self-test log ===\n' + (selfTestResult?.log || ''));
+
+  let report = '';
+  try {
+    const reportsDir = path.join(os.homedir(), 'Library', 'Logs', 'DiagnosticReports');
+    const cutoff = Date.now() - 5 * 60 * 1000;
+    const newest = fs.readdirSync(reportsDir)
+      .filter(name => /^Claude.*\.(ips|crash)$/i.test(name))
+      .map(name => {
+        const fullPath = path.join(reportsDir, name);
+        return { fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs };
+      })
+      .filter(entry => entry.mtimeMs >= cutoff)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
+    if (newest) {
+      report = fs.readFileSync(newest.fullPath, 'utf8').split(/\r?\n/).slice(0, 200).join('\n');
+    }
+  } catch {}
+  sections.push('=== Latest crash report ===\n' + (report || 'No recent Claude crash report found'));
+
+  try {
+    fs.writeFileSync(evidencePath, sections.join('\n\n') + '\n', { mode: 0o600 });
+    console.log(`Crash evidence written to ${evidencePath}`);
+  } catch (error) {
+    console.warn(`Could not write crash evidence to ${evidencePath}: ${error.message}`);
+  }
+  return evidencePath;
+}
+
 async function installMacDesktop(extensionDir) {
-  const release = await getMacDownloadUrl();
+  // Local-testing installers (install-v2) patch whatever Claude Desktop is already installed:
+  // no release feed lookup, no download, no version comparison.
+  const skipVersionCheck = process.env.CCU_SKIP_VERSION_CHECK === '1';
   let appPath = MAC_APP_PATHS.find(p => fs.existsSync(p));
   if (!appPath) {
+    if (skipVersionCheck) {
+      throw new Error('No existing Claude Desktop found. This installer patches the installed app and does not download one.');
+    }
     try { fs.accessSync('/Applications', fs.constants.W_OK); appPath = MAC_APP_PATHS[0]; }
     catch { appPath = MAC_APP_PATHS[1]; }
   }
+  const release = skipVersionCheck ? null : await getMacDownloadUrl();
   const parent = path.dirname(appPath);
   fs.mkdirSync(parent, { recursive: true });
   const stage = fs.mkdtempSync(path.join(parent, '.claude-count-install-'));
@@ -1721,8 +1975,10 @@ async function installMacDesktop(extensionDir) {
     const healthy = exists && hasSignedMacUpdater(appPath) && (patched
       ? spawnSync('codesign', ['--verify', '--deep', '--strict', appPath]).status === 0
       : signedByAnthropic(appPath, official));
-    const action = macInstallAction(version, release.version, healthy);
-    console.log(`Claude Desktop: installed ${version || 'not found'}, official release ${release.version}.`);
+    const action = skipVersionCheck ? 'reuse' : macInstallAction(version, release.version, healthy);
+    console.log(skipVersionCheck
+      ? `Claude Desktop: using installed ${version || 'not found'} (version check skipped).`
+      : `Claude Desktop: installed ${version || 'not found'}, official release ${release.version}.`);
     if (action === 'download') {
       const { filePath } = await downloadClaude(stage, release);
       execFileSync('/usr/bin/ditto', ['-xk', filePath, stage]);
@@ -1736,16 +1992,18 @@ async function installMacDesktop(extensionDir) {
     const asar = path.join(candidate, asarRelative);
     const { alreadyPatched } = await patchAsar(asar, extensionDir);
     if (!alreadyPatched) {
-      updateInfoPlistHash(candidate, asar);
-      patchElectronIntegrityDigest(candidate);
+      const oldHash = updateInfoPlistHash(candidate, asar);
+      patchElectronIntegrityDigest(candidate, oldHash);
       signMacNative(candidate);
     }
     if (!isAsarPatched(asar)) throw new Error('Tracker bootstrap verification failed.');
+    // The candidate was patched as a copy, so Claude may stay open while that happens. It must be
+    // fully closed only now, before the real bundle is swapped. closeRunningClaude() escalates from
+    // SIGTERM to SIGKILL and waits for the main process and its helpers to exit.
     closeRunningClaude();
-    for (let i = 0; i < 50 && spawnSync('pgrep', ['-x', 'Claude']).status === 0; i++) {
-      await new Promise(resolve => setTimeout(resolve, 100));
+    if (isClaudeRunning()) {
+      throw new Error('Claude Desktop is still running after a force quit. Quit it manually and run the installer again.');
     }
-    if (spawnSync('pgrep', ['-x', 'Claude']).status === 0) throw new Error('Please quit Claude Desktop before installing.');
     if ((exists && macVersion(appPath) !== version) || exists !== fs.existsSync(appPath)) {
       throw new Error('Claude Desktop changed during installation; run the installer again.');
     }
@@ -1767,7 +2025,19 @@ async function installMacDesktop(extensionDir) {
       throw error;
     }
     clearServiceWorkerCache();
-    if (!alreadyPatched) cleanupMacLeftovers(appPath);
+    if (!alreadyPatched) {
+      const selfTest = await launchSelfTest(appPath);
+      if (!selfTest.ok) {
+        // Keep the old bundle until the new one has proven it can start. If it cannot, put the
+        // previous app back and leave the crash evidence where the installer can point at it.
+        const failedApp = path.join(stage, 'failed.app');
+        fs.renameSync(appPath, failedApp);
+        if (exists) fs.renameSync(previous, appPath);
+        const evidencePath = saveCrashEvidence(failedApp, selfTest);
+        throw new Error(`Claude Desktop failed its launch self-test. The install was rolled back${exists ? ' to your previous Claude.app' : ''}. Crash evidence: ${evidencePath}`);
+      }
+      cleanupMacLeftovers(appPath);
+    }
     if (fs.existsSync(previous)) fs.rmSync(previous, { recursive: true });
     console.log(`Claude Count ${readExtensionVersion(extensionDir)} installed in ${appPath}.`);
   } finally {
@@ -2120,7 +2390,14 @@ module.exports = {
   cmdUpdate,
   installUserRuntime,
   patchElectronIntegrityDigest,
+  patchElectronIntegrityDigestUnchecked,
+  applyEmbeddedIntegrityFingerprint,
+  integrityTableDigestFromTable,
+  readIntegrityTable,
   replaceIntegrityDigest,
+  launchSelfTest,
+  saveCrashEvidence,
+  asarBackupPath,
   signMacNative,
   asarIntegrityEnforced,
   MARKER

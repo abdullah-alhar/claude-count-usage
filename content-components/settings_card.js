@@ -88,6 +88,8 @@ class SettingsCard {
 			document.body.appendChild(this.elements.card);
 		}
 
+		this.syncTheme();
+
 		// Position near the gear button
 		const card = this.elements.card;
 		card.style.display = 'flex';
@@ -193,8 +195,24 @@ class SettingsCard {
 
 	// ── Card ─────────────────────────────────────────────────────────────────
 
+	// The card is appended to document.body, but Claude's design tokens (--cds-*) live on
+	// .cds-root inside the app. Tag the card with the same class and copy the current mode
+	// attributes so its glass surface and text colors follow the light/dark theme instead of
+	// falling back to a fixed color. Mirrors getTooltipPortal() in content_utils.js.
+	syncTheme() {
+		const card = this.elements?.card;
+		if (!card) return;
+		const reference = [...document.querySelectorAll('.cds-root')]
+			.find((node) => node !== card);
+		for (const attr of ['data-density', 'data-mode', 'data-platform', 'data-font']) {
+			const value = reference?.getAttribute(attr);
+			if (value) card.setAttribute(attr, value);
+			else card.removeAttribute(attr);
+		}
+	}
+
 	createElement() {
-		const card = this.el('div', 'ut-settings-card bg-bg-100 text-text-100');
+		const card = this.el('div', 'ut-settings-card cds-root bg-bg-100 text-text-100');
 		card.style.display = 'none';
 		card.setAttribute('role', 'dialog');
 		card.setAttribute('aria-label', localize('settings.title'));

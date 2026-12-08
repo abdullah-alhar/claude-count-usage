@@ -360,7 +360,8 @@ function runRealUINoticeTests(UsageData, UsageSection) {
 
 	const freeError = UsageData.fromAPIResponse({ status: 500 }, 'claude_free');
 	section.renderNotice(freeError);
-	assert(section.notice === null, 'Free accounts can receive their first reading from a reply');
+	assert(section.notice !== null && section.notice.className.includes('ut-usage-notice-error'),
+		'A failed fetch on a free account is shown as an error, not as the free plan');
 
 	// ─── Scenario 3: State B - Paid Tier with Unexpected Missing Data ───
 	// Pro accounts always have active limits; empty limits indicates an unauthorized/failed fetch
@@ -449,8 +450,9 @@ function runFreePlanWaitingRowTests(UsageData, UsageSection) {
 
 	const errSection = new UsageSection();
 	errSection.render(UsageData.fromAPIResponse({ status: 500 }, 'claude_free'));
-	assert(!errSection.notice && ['session', 'weekly'].every(key => rowText(errSection, key)?.reset === WAIT),
-		'free load error: both rows prompt for a message until the stream provides usage');
+	assert(errSection.notice && errSection.notice.className.includes('ut-usage-notice-error')
+		&& !errSection.limitBars.has('session') && !errSection.limitBars.has('weekly'),
+		'load error: the failure notice replaces the "Send a message" rows');
 
 	// Paid plans are unchanged: an expired window still shows the resetting dash, no waiting rows
 	const paidSection = new UsageSection();

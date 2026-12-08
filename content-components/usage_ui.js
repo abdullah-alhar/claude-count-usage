@@ -21,7 +21,7 @@ const EXPIRY_RETRY_MAX_MS = 5 * 60 * 1000;	// ceiling for that backoff
 const FREE_PLAN_WINDOWS = ['session', 'weekly'];
 
 function isFreeWindowWaiting(usageData, limit) {
-	if (usageData?.subscriptionTier !== 'claude_free') return false;
+	if (usageData?.subscriptionTier !== 'claude_free' || usageData.loadError) return false;
 	return !limit || !!(limit.resetsAt && limit.resetsAt <= Date.now());
 }
 
@@ -145,8 +145,9 @@ class UsageSection {
 		}
 
 		// Free plan: always show both windows. One that isn't running (never started, or reset)
-		// gets a row saying the next message starts it, instead of silently disappearing.
-		if (usageData.subscriptionTier === 'claude_free') {
+		// gets a row saying the next message starts it, instead of silently disappearing. A failed
+		// fetch is not the free plan, though - the notice below has to show the error.
+		if (usageData.subscriptionTier === 'claude_free' && !usageData.loadError) {
 			for (const key of FREE_PLAN_WINDOWS) {
 				if (seenKeys.has(key) || this.hiddenKeys.has(key)) continue;
 				seenKeys.add(key);
@@ -222,8 +223,9 @@ class UsageSection {
 	}
 
 	renderNotice(usageData) {
-		// The free plan's waiting rows (see render) already say what is going on.
-		const freeRowsShown = usageData.subscriptionTier === 'claude_free';
+		// The free plan's waiting rows (see render) already say what is going on - but only when
+		// the fetch actually succeeded. A failed fetch on a free account is an error, not a plan.
+		const freeRowsShown = usageData.subscriptionTier === 'claude_free' && !usageData.loadError;
 		if (!usageData.hasNoReportedUsage() || freeRowsShown) {
 			if (this.notice) {
 				this.notice.remove();
@@ -240,7 +242,9 @@ class UsageSection {
 		this.notice.className = 'ut-usage-notice ut-usage-notice-error text-xs';
 		const warningTitle = document.createElement('div');
 		warningTitle.className = 'ut-usage-error-title';
-		warningTitle.textContent = localize('usage.limits_unavailable');
+		warningTitle.textContent = usageData.loadError
+			? localize('usage.fetch_failed', { error: usageData.errorDetails || 'unknown error' })
+			: localize('usage.limits_unavailable');
 		this.notice.replaceChildren(warningTitle);
 	}
 
@@ -294,6 +298,9 @@ class UsageUI {
 			// limitKey -> { requestedAt, attempts } for expired limits we've asked to refresh.
 			// Cleared for a limit once its reset time is in the future again.
 			expiryRefreshes: new Map(),
+			// { requestedAt, attempts } while a failed /usage fetch is being retried on the same
+			// backoff. Cleared as soon as a good response arrives.
+			loadErrorRefresh: null,
 			collapsed: false,
 			sidebarDisplay: {},
 		};
@@ -730,6 +737,39 @@ class UsageUI {
 		}
 	}
 
+	// A failed /usage leaves nothing to draw until a later request succeeds, so retry it on the
+	// same backoff rails as an expired window. A good response clears the record, which is what
+	// stops the retries.
+	checkLoadError() {
+		const { usageData } = this.state;
+		if (!usageData) return;
+
+		if (!usageData.loadError) {
+			this.state.loadErrorRefresh = null;
+			return;
+		}
+
+		const now = Date.now();
+		const previous = this.state.loadErrorRefresh;
+		if (previous) {
+			const wait = Math.min(EXPIRY_RETRY_BASE_MS * 2 ** previous.attempts, EXPIRY_RETRY_MAX_MS);
+			if (now - previous.requestedAt < wait) return;
+			previous.requestedAt = now;
+			previous.attempts++;
+		} else {
+			this.state.loadErrorRefresh = { requestedAt: now, attempts: 0 };
+		}
+
+		Log('UsageUI: Usage data failed to load, requesting fresh data');
+		sendBackgroundMessage({ type: 'requestData' }).catch(async (error) => {
+			// As with expired limits, a request that never reached the background should retry at
+			// the base interval rather than back off toward the ceiling.
+			const record = this.state.loadErrorRefresh;
+			if (record && record.attempts > 0) record.attempts--;
+			await Log("warn", "UsageUI: Refresh request after a usage load failure failed:", error);
+		});
+	}
+
 	checkModelChange() {
 		const modelSelector = document.querySelector(SELECTORS.MODEL_SELECTOR);
 		const modelName = modelSelector?.textContent?.trim() || null;
@@ -785,6 +825,7 @@ class UsageUI {
 				this.lastUpdateTime = timestamp;
 				this.renderResetTimes();
 				this.checkExpiredLimits();
+				this.checkLoadError();
 				this.checkModelChange();
 				this.checkPeakHoursChange();
 			}

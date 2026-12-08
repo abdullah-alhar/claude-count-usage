@@ -61,7 +61,7 @@ class MockElement {
 	}
 	appendChild(c) { this.children.push(c); return c; }
 	append(...items) { for (const item of items) { this.appendChild(typeof item === 'string' ? new MockElement('#text') : item); } }
-	replaceChildren() { this.children = []; }
+	replaceChildren(...items) { this.children = []; this.append(...items); }
 	addEventListener() {}
 	removeEventListener() {}
 	remove() {}
@@ -102,13 +102,16 @@ function createUsageUISandbox() {
 				this.container = new MockElement('div');
 				this.track = new MockElement('div');
 				this.bar = new MockElement('div');
+				this.tooltip = new MockElement('div');
 			}
+			updateProgress() {}
 		},
 		sendBackgroundMessage: () => Promise.resolve(),
 		getActiveOrgId: () => 'test-org',
 		setupTooltip: () => {},
 		getTooltipPortal: () => new MockElement('div'),
 		getResetTimeHTML: () => '',
+		getSeverityColor: (pct) => (pct >= 90 ? '#de2929' : pct >= 70 ? '#dd6b0a' : '#2c84db'),
 		sleep: () => Promise.resolve(),
 		isMobileView: () => false,
 		isCodePage: () => false,
@@ -132,8 +135,48 @@ function createUsageUISandbox() {
 	const UsageData = vm.runInContext(dataCode + '\nUsageData;', sandbox);
 	const uiCode = fs.readFileSync(path.join(rootDir, 'content-components', 'usage_ui.js'), 'utf8');
 	const UsageUI = vm.runInContext(uiCode + '\nUsageUI;', sandbox);
+	const UsageSection = vm.runInContext('UsageSection', sandbox);
 
-	return { UsageData, UsageUI, sandbox };
+	return { UsageData, UsageUI, UsageSection, sandbox };
+}
+
+// Load the real ClaudeAPI class without booting the module graph's browser globals: strip the
+// imports, evaluate it against small stubs, and hand back the pieces the usage tests drive.
+function loadClaudeAPIModule(UsageData) {
+	class StoredMap {
+		constructor() { this.map = new Map(); }
+		async get(key) { return this.map.has(key) ? this.map.get(key) : null; }
+		async set(key, value) { this.map.set(key, value); return value; }
+		async has(key) { return this.map.has(key); }
+		async delete(key) { this.map.delete(key); }
+		async clear() { this.map.clear(); }
+	}
+
+	const stubs = {
+		CONFIG: { SSE_SAME_WINDOW_TOLERANCE_MS: 60000 },
+		RawLog: async () => {},
+		FORCE_DEBUG: false,
+		StoredMap,
+		getStorageValue: async (key, fallback) => fallback,
+		setStorageValue: async () => {},
+		getOrgStorageKey: (orgId) => 'org:' + orgId,
+		tokenCounter: { countText: async () => 0 },
+		getTextFromContent: async () => [],
+		UsageData,
+		ConversationData: class {},
+		modelFamilyFromVersion: () => null,
+		defaultModelForTier: () => null,
+		defaultModelVersionForTier: () => null
+	};
+
+	const source = fs.readFileSync(path.join(rootDir, 'bg-components', 'claude-api.js'), 'utf8')
+		.replace(/^import\s+.*?;\s*$/gm, '')
+		.replace(/^export\s+/gm, '');
+
+	// eslint-disable-next-line no-new-func
+	const factory = new Function(...Object.keys(stubs),
+		source + '\nreturn { ClaudeAPI, storeSseUsage, applySseUsageFallback, subscriptionTiersCache, sseUsageCache };');
+	return factory(...Object.values(stubs));
 }
 
 const SUPPORTED_LOCALES = ['en', 'fr', 'de', 'hi', 'id', 'it', 'ja', 'ko', 'pt-BR', 'es'];
@@ -1330,14 +1373,14 @@ console.log('\n=== 19b. Claude asar integrity fingerprint is updated, not ignore
 			'the sentinel, flags and surrounding bytes are left untouched');
 		fs.writeFileSync(framework, 'no fingerprint here');
 		assert(injector.asarIntegrityEnforced(app) === false, 'an older build without a fingerprint is handled');
-		assert(/function patchElectronIntegrityDigest\(appPath\) \{\n  if \(os\.platform\(\) !== 'darwin'\) return;/.test(injectorSource),
+		assert(/function patchElectronIntegrityDigest\(appPath(?:, oldHash = null)?\) \{\n  if \(os\.platform\(\) !== 'darwin'\) return;/.test(injectorSource),
 			'the installer only rewrites the framework fingerprint on macOS');
 	} finally {
 		fs.rmSync(app, { recursive: true, force: true });
 	}
 	const body = injectorSource.match(/async function installMacDesktop[\s\S]*?\n\}/)?.[0] || '';
 	const plistAt = body.indexOf('updateInfoPlistHash(candidate, asar)');
-	const digestAt = body.indexOf('patchElectronIntegrityDigest(candidate)');
+	const digestAt = body.indexOf('patchElectronIntegrityDigest(candidate, oldHash)');
 	const signAt = body.indexOf('signMacNative(candidate)');
 	assert(plistAt !== -1 && digestAt > plistAt && signAt > digestAt, 'plist hash, then fingerprint, then native signing run in order');
 	const signing = injectorSource.match(/function signMacNative[\s\S]*?\n\}/)?.[0] || '';
@@ -1411,6 +1454,188 @@ console.log('\n=== 21. Model detection prices the model the conversation really 
 	const pass = bgSrc.match(/async function runAuthoritativePass\([^)]*\) \{([\s\S]*?)\n\}/)?.[1] || '';
 	assert(/const model = pendingRequest\?\.model \|\| conversationData\.model \|\|/.test(pass) && pass.indexOf('const model =') > pass.indexOf('conversation.getInfo('),
 		'the authoritative pass falls back to the conversation\'s model from the API before the plan default');
+}
+
+console.log('\n=== 22. Usage fetches fail loudly and fall back safely ===');
+{
+	const { UsageData } = createUsageUISandbox();
+	const apiModule = loadClaudeAPIModule(UsageData);
+
+	// A1: an HTTP error is an error, not a body of nulls that looks like the free plan.
+	{
+		const api = new apiModule.ClaudeAPI('org', async () => ({
+			ok: false,
+			status: 503,
+			json: async () => ({ error: { message: 'unavailable' } })
+		}));
+		let caught = null;
+		try { await api.getRequest('/organizations/org/usage'); } catch (error) { caught = error; }
+		assert(caught && caught.status === 503 && /503/.test(caught.message),
+			'a failed HTTP request throws with the response status');
+	}
+
+	// A2 + A3: an org record without capabilities is not cached and resolves as unknown, not free.
+	{
+		await apiModule.subscriptionTiersCache.clear();
+		const api = new apiModule.ClaudeAPI('org', async () => ({
+			ok: true,
+			status: 200,
+			json: async () => ({ account: { memberships: [{ organization: { uuid: 'org', name: 'x@y.z' } }] } })
+		}));
+		const org = await api.getOrgInfo();
+		assert(org === null && await apiModule.subscriptionTiersCache.get('org') === null,
+			'an org response without capabilities is returned as missing and not cached');
+		assert(await api.getSubscriptionTier() === 'unknown',
+			'a missing org resolves to unknown rather than assuming the free plan');
+		assert(await new apiModule.ClaudeAPI('org', async () => ({
+			ok: true,
+			status: 200,
+			json: async () => ({ account: { memberships: [{ organization: { uuid: 'org', capabilities: [] } }] } })
+		})).getSubscriptionTier() === 'claude_free',
+			'a loaded org with no paid capability is the free plan');
+	}
+
+	// A4: a tier lookup that throws becomes unknown on both the success and failure paths.
+	{
+		const api = new apiModule.ClaudeAPI('org', async () => ({ ok: true, status: 200, json: async () => ({ limits: [] }) }));
+		api.getSubscriptionTier = async () => { throw new Error('tier unavailable'); };
+		const success = await api.getUsageData();
+		assert(success.subscriptionTier === 'unknown', 'a failed tier lookup on a good /usage response stays unknown');
+
+		api.getUsageLimits = async () => { throw new Error('HTTP 500'); };
+		const failure = await api.getUsageData();
+		assert(failure.subscriptionTier === 'unknown' && failure.loadError === true,
+			'a failed /usage reports the error and does not claim the free plan');
+	}
+
+	// A5: the stream snapshot stands in on any tier, and expired windows are dropped.
+	{
+		await apiModule.sseUsageCache.clear();
+		const api = new apiModule.ClaudeAPI('org', async () => ({ ok: true, status: 200, json: async () => ({}) }));
+		const future = Date.now() + 60 * 60 * 1000;
+		const past = Date.now() - 60 * 1000;
+		await apiModule.storeSseUsage(api, {
+			session: { percentage: 42, resetsAt: future },
+			weekly: { percentage: 17, resetsAt: past }
+		});
+		assert((await apiModule.sseUsageCache.get('org'))?.session?.percentage === 42,
+			'the completion-stream snapshot is stored for paid tiers too');
+
+		const usageData = new UsageData({ limits: {}, subscriptionTier: 'claude_pro', orgId: 'org' });
+		await apiModule.applySseUsageFallback(usageData, api);
+		assert(usageData.limits.session?.percentage === 42 && usageData.sessionFromCache === true
+			&& usageData.limits.weekly === null,
+			'a paid /usage with no limits is filled from the stream, marking the session as cached and dropping expired windows');
+	}
+
+	// A6: a failed free-plan fetch is an error notice, and a good one is not retried.
+	{
+		const { UsageSection } = createUsageUISandbox();
+		const section = new UsageSection();
+		section.render(new UsageData({
+			limits: {},
+			subscriptionTier: 'claude_free',
+			orgId: 'org',
+			loadError: true,
+			errorDetails: 'HTTP 500'
+		}));
+		const noticeText = section.notice ? section.notice.children.map(child => child.textContent || '').join(' ') : '';
+		assert(section.notice && section.notice.className.includes('ut-usage-notice-error')
+			&& /Usage unavailable: HTTP 500\. Retrying\.\.\./.test(noticeText)
+			&& !section.limitBars.has('session'),
+			'a free-plan load error shows the failure notice instead of the waiting-for-message rows');
+
+		section.render(new UsageData({ limits: { session: { percentage: 10, resetsAt: Date.now() + 1000 } }, subscriptionTier: 'claude_pro', orgId: 'org' }));
+		assert(section.notice === null, 'a later good response dismisses the failure notice and stops the retry state');
+	}
+}
+
+console.log('\n=== 23. Claude asar integrity fails closed and rewrites older fingerprints ===');
+{
+	const os = require('os');
+	const injector = require(path.join(rootDir, 'desktop-injector.js'));
+	const injectorSource = fs.readFileSync(path.join(rootDir, 'desktop-injector.js'), 'utf8');
+	const newHash = 'd'.repeat(64);
+	const oldHash = 'e'.repeat(64);
+
+	const makeApp = () => {
+		const app = fs.mkdtempSync(path.join(os.tmpdir(), 'ccu-integrity-fail-'));
+		fs.mkdirSync(path.join(app, 'Contents', 'Frameworks', 'Electron Framework.framework'), { recursive: true });
+		return app;
+	};
+	const table = {
+		'Resources/app.asar': { algorithm: 'SHA256', hash: newHash },
+		'Resources/ion-dist.asar': { algorithm: 'SHA256', hash: 'b'.repeat(64) }
+	};
+	const frameworkFor = (app) => path.join(app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+	const digestOf = (appAsarHash) => crypto.createHash('sha256').update(
+		Object.keys(table).sort().map(k => k + table[k].algorithm + (k === 'Resources/app.asar' ? appAsarHash : table[k].hash)).join('')
+	).digest();
+
+	// B1: an unreadable table must abort rather than leave a signed app that cannot launch.
+	{
+		const app = makeApp();
+		try {
+			let caught = null;
+			try { injector.patchElectronIntegrityDigestUnchecked(app); } catch (error) { caught = error; }
+			assert(caught && /Cannot read ElectronAsarIntegrity/.test(caught.message),
+				'a missing integrity table throws instead of producing a broken signed app');
+		} finally {
+			fs.rmSync(app, { recursive: true, force: true });
+		}
+	}
+
+	// B1: no sentinel and no old value to locate -> log and continue, do not invent a fingerprint.
+	{
+		const app = makeApp();
+		const originalLog = console.log;
+		let logged = '';
+		try {
+			fs.writeFileSync(frameworkFor(app), 'no fingerprint in this build');
+			console.log = (message) => { logged += String(message); };
+			const result = injector.patchElectronIntegrityDigestUnchecked(app, null, table);
+			assert(result.replaced === false && result.mode === 'none' && /No embedded integrity fingerprint/.test(logged),
+				'a build with neither a sentinel nor the old hash is left alone and logged');
+		} finally {
+			console.log = originalLog;
+			fs.rmSync(app, { recursive: true, force: true });
+		}
+	}
+
+	// B1: older builds embed the old header hash and the raw old table digest; both are rewritten.
+	{
+		const app = makeApp();
+		try {
+			const oldTableDigest = digestOf(oldHash);
+			const newTableDigest = digestOf(newHash);
+			const binary = Buffer.concat([
+				Buffer.from('prefix-'),
+				Buffer.from(oldHash, 'ascii'),
+				Buffer.from('-middle-'),
+				oldTableDigest,
+				Buffer.from('-suffix')
+			]);
+			fs.writeFileSync(frameworkFor(app), binary);
+			const result = injector.patchElectronIntegrityDigestUnchecked(app, oldHash, table);
+			const patched = fs.readFileSync(frameworkFor(app));
+			assert(result.replaced === true && result.mode === 'embedded'
+				&& patched.includes(Buffer.from(newHash, 'ascii')) && !patched.includes(Buffer.from(oldHash, 'ascii'))
+				&& patched.includes(newTableDigest) && !patched.includes(oldTableDigest),
+				'an embedded old header hash and integrity digest are replaced with the new values');
+		} finally {
+			fs.rmSync(app, { recursive: true, force: true });
+		}
+	}
+
+	// B2: the old bundle survives until the new one has passed its launch self-test.
+	{
+		const body = injectorSource.match(/async function installMacDesktop[\s\S]*?\n\}/)?.[0] || '';
+		const renameAt = body.indexOf('fs.renameSync(candidate, appPath)');
+		const selfTestAt = body.indexOf('await launchSelfTest(appPath)');
+		const removeAt = body.indexOf('fs.rmSync(previous');
+		assert(renameAt !== -1 && selfTestAt > renameAt && removeAt > selfTestAt,
+			'the launch self-test runs after the new app is in place and before the previous bundle is deleted');
+	}
 }
 
 	// ─── Summary ─────────────────────────────────────────────────────────────────
