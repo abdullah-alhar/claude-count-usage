@@ -14,6 +14,15 @@
 				"https://claude.ai/*"
 			],
 			"js": [
+				"content-components/electron_sse_loader.js"
+			],
+			"run_at": "document_start"
+		},
+		{
+			"matches": [
+				"https://claude.ai/*"
+			],
+			"js": [
 				"lib/browser-polyfill.min.js",
 				"lib/o200k_base.js",
 				"content-components/localization.js",

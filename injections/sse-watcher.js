@@ -78,9 +78,13 @@
 
 	// Accounts on claude.ai's newer chat backend ("bard", gated by claude_ai_clients_completions_use_bard)
 	// never call /completion. A message is sent with a ConversationService/PerformAction RPC and the
-	// reply, including usage, arrives on a long-lived ConversationService/StreamTimeline stream in
-	// binary Connect/protobuf. See pumpTimeline below.
-	const TIMELINE_RE = /^https?:\/\/claude\.ai\/claudeai-rpc\/anthropic\.bard\.api\.v\w+\.ConversationService\/StreamTimeline$/;
+	// reply, including usage, arrives on a long-lived ConversationService/StreamTimeline stream.
+	// That stream can be opened during page startup and reused for multiple messages.
+	//
+	// Connect clients differ in what they ask for: regular chats use /claudeai-rpc with protobuf,
+	// Claude Code conversations use /v1/code/rpc, and the artifact/frame clients ask for
+	// application/connect+json. Match all of them - the payload decoder follows the content type.
+	const TIMELINE_RE = /^https?:\/\/claude\.ai\/(?:claudeai-rpc|v1\/code\/rpc)\/anthropic\.bard\.api\.v[\w.]+\.ConversationService\/StreamTimeline$/;
 
 	// Cheap reject before JSON.parse - this runs on every record of every completion stream, and
 	// a long reply is thousands of records on the page's main thread. Records that pass are
@@ -130,7 +134,10 @@
 		} catch (e) { /* storage blocked - carry on */ }
 
 		if (isTimeline) {
-			if (response.ok && response.body) pumpTimeline(response.clone(), requestOrgId(args));
+			const mediaType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+			if (response.ok && response.body && (mediaType === 'application/connect+proto' || mediaType === 'application/connect+json')) {
+				pumpTimeline(response.clone(), requestOrgId(args), mediaType === 'application/connect+json');
+			}
 			return response;
 		}
 
@@ -281,6 +288,34 @@
 		return null;
 	}
 
+	function jsonLimitStatus(status) {
+		if (typeof status === 'number') return LIMIT_STATUS[status];
+		if (typeof status !== 'string') return undefined;
+		const normalized = status.toLowerCase();
+		return Object.values(LIMIT_STATUS).find(value => normalized === value || normalized.endsWith(`_${value}`));
+	}
+
+	function messageLimitFromJsonFrame(bytes) {
+		const event = JSON.parse(utf8.decode(bytes))?.event;
+		const limit = event?.messageLimit ?? event?.message_limit;
+		if (!limit?.windows) return null;
+
+		const windows = {};
+		for (const key of ['5h', '7d']) {
+			const win = limit.windows[key];
+			if (!win) continue;
+			const reset = win.resetsAt ?? win.resets_at;
+			// ProtoJSON encodes Timestamp as RFC 3339. The normalized SSE shape uses seconds.
+			const resets_at = typeof reset === 'string' ? Date.parse(reset) / 1000 : reset;
+			const status = jsonLimitStatus(win.status);
+			const utilization = win.utilization ?? 0;
+			if (!status || !Number.isFinite(resets_at) || resets_at <= 0 ||
+				!Number.isFinite(utilization) || utilization < 0 || utilization > 1) continue;
+			windows[key] = { status, resets_at, utilization };
+		}
+		return Object.keys(windows).length ? { type: jsonLimitStatus(limit.status ?? limit.type), windows } : null;
+	}
+
 	async function gunzip(bytes) {
 		const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
 		return new Uint8Array(await new Response(stream).arrayBuffer());
@@ -288,7 +323,7 @@
 
 	// Unlike /completion this stream outlives a single reply (it follows the open conversation), so
 	// usage is reported per message_limit event as it arrives instead of once at the end.
-	async function pumpTimeline(clone, orgId) {
+	async function pumpTimeline(clone, orgId, isJson) {
 		const reader = clone.body.getReader();
 		let buffer = new Uint8Array(0);
 		try {
@@ -312,7 +347,8 @@
 
 					let messageLimit = null;
 					try {
-						messageLimit = messageLimitFromTimelineFrame(flags & 0x01 ? await gunzip(payload) : payload);
+						const bytes = flags & 0x01 ? await gunzip(payload) : payload;
+						messageLimit = isJson ? messageLimitFromJsonFrame(bytes) : messageLimitFromTimelineFrame(bytes);
 					} catch (e) {
 						continue; // one undecodable frame must not end the watch
 					}

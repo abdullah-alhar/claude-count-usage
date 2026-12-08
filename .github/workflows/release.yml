@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Draft version (leave blank to use the desktop manifest)'
+        description: 'Release version (leave blank to use the desktop manifest)'
         required: false
 
 permissions:

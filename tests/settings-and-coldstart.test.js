@@ -1391,12 +1391,18 @@ console.log('\n=== 19b. Claude asar integrity fingerprint is updated, not ignore
 console.log('\n=== 20. Claude Desktop: the completion-stream watcher actually runs ===');
 {
 	const receiver = fs.readFileSync(path.join(rootDir, 'content-components', 'electron_reciever.js'), 'utf8');
-	assert(/injectPageScript\('injections\/sse-watcher\.js'\)/.test(receiver),
-		'electron_reciever injects sse-watcher.js into the page (older Desktop builds ignore the manifest\'s MAIN-world entry)');
+	const loaderPath = 'content-components/electron_sse_loader.js';
+	const loader = fs.readFileSync(path.join(rootDir, loaderPath), 'utf8');
+	assert(loader.includes("chrome.runtime.getURL('injections/sse-watcher.js')") && receiver.includes('injectPageScript(watcher)'),
+		'Desktop injects the watcher with an idle fallback for Electron builds that ignore MAIN world');
 	for (const file of ['manifest.json', 'manifest_electron.json']) {
 		const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, file), 'utf8'));
 		const resources = manifest.web_accessible_resources.flatMap(entry => entry.resources);
 		assert(resources.includes('injections/sse-watcher.js'), `${file} makes sse-watcher.js loadable from a page script tag`);
+		if (file === 'manifest_electron.json') {
+			assert(manifest.content_scripts.some(entry => entry.run_at === 'document_start' && entry.js.includes(loaderPath)),
+				'Desktop attempts page-world injection before the app can open a long-lived timeline');
+		}
 	}
 
 	// Loaded by both the manifest entry and the script tag in a browser - fetch must be wrapped once.

@@ -123,7 +123,7 @@ function countAssistantTokens(text) {
 // tells "the message was never sent from this page" apart from "it was sent past our fetch wrapper".
 // Entries land when the response finishes, i.e. after the reply has streamed.
 // Both the old send (/completion, /completion2) and the new backend's (ConversationService/PerformAction).
-const COMPLETION_PATH_RE = /\/chat_conversations\/[^/?]+\/(retry_)?completion2?(\?|$)|\/ConversationService\/PerformAction(\?|$)/;
+const COMPLETION_PATH_RE = /\/chat_conversations\/[^/?]+\/(retry_)?completion2?(\?|$)|[/.]ConversationService\/PerformAction(\?|$)/;
 
 function watchCompletionRequests() {
 	try {

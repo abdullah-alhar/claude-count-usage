@@ -123,8 +123,9 @@ assert(typeof performanceCallback === 'function', 'sse_bridge observes resource 
 performanceCallback({ getEntries: () => [
 	{ name: 'https://claude.ai/api/organizations/o/chat_conversations/c/completion', initiatorType: 'fetch', responseStatus: 200 },
 	{ name: 'https://claude.ai/api/organizations/o/chat_conversations/c?tree=True', initiatorType: 'fetch', responseStatus: 200 },
-	{ name: 'https://claude.ai/api/organizations/o/chat_conversations/c/retry_completion?x=1', initiatorType: 'xmlhttprequest' }
+	{ name: 'https://claude.ai/api/organizations/o/chat_conversations/c/retry_completion?x=1', initiatorType: 'xmlhttprequest' },
+	{ name: 'https://claude.ai/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction', initiatorType: 'fetch', responseStatus: 204 }
 ] });
-assert(pageDiagnostics.browserCompletions.join('; ') === 'fetch 200; xmlhttprequest', 'browser-recorded completions are counted with how they were made; other requests are not');
+assert(pageDiagnostics.browserCompletions.join('; ') === 'fetch 200; xmlhttprequest; fetch 204', 'browser-recorded legacy and Bard sends are counted with how they were made');
 
 console.log(`\nAll ${passedTests} SSE stream tests passed.`);

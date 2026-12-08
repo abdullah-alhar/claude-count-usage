@@ -167,6 +167,35 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	assert(limits.session.percentage === 3 && limits.weekly.percentage === 0, 'sse_bridge reads session 3% / weekly 0% from it');
 	assert(bridgeContext.parseSseLimits(second.messageLimit).session.percentage === 100, 'sse_bridge shows an exceeded window as 100%');
 
+	console.log('\nsse-watcher: bard StreamTimeline (Connect JSON)');
+	posted.length = 0;
+	const jsonFrame = envelope(Buffer.from(JSON.stringify({ event: { messageLimit: {
+		status: 'MESSAGE_LIMIT_STATUS_WITHIN_LIMIT',
+		windows: {
+			'5h': { status: 'MESSAGE_LIMIT_STATUS_WITHIN_LIMIT', resetsAt: '2026-10-11T20:00:00Z', utilization: 0.25 },
+			'7d': { status: 1, resetsAt: '2026-10-16T20:00:00Z', utilization: 0.01 }
+		}
+	} } })), { gzip: true });
+	let timeline;
+	fetchResponses.push(new Response(new ReadableStream({
+		start(controller) { timeline = controller; }
+	}), { headers: { 'content-type': 'application/connect+json; charset=utf-8' } }));
+	const jsonResponse = await context.window.fetch('/v1/code/rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline?test=1', {
+		headers: { 'x-organization-uuid': 'org-1' }
+	});
+	for (const chunk of choppy(jsonFrame, [3, 40, 1])) timeline.enqueue(chunk);
+	const pageReader = jsonResponse.body.getReader();
+	let readBytes = 0;
+	while (readBytes < jsonFrame.length) readBytes += (await pageReader.read()).value.length;
+	await settle();
+	const jsonUsage = posted.filter(m => m.type === 'claudeUsageTrackerStream');
+	assert(jsonUsage.length === 1 && jsonUsage[0].streamOrgId === 'org-1', 'Connect JSON reports usage for the request org before the timeline closes');
+	const jsonLimits = bridgeContext.parseSseLimits(jsonUsage[0].messageLimit);
+	assert(jsonLimits.session.percentage === 25 && jsonLimits.weekly.percentage === 1, 'Connect JSON updates both usage windows');
+	assert(jsonLimits.session.resetsAt === Date.parse('2026-10-11T20:00:00Z'), 'Connect JSON preserves the reset time');
+	timeline.close();
+	assert((await pageReader.read()).done, 'the app can finish reading the same timeline');
+
 	console.log('\nsse-watcher: other requests');
 	posted.length = 0;
 	fetchResponses.push(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
