@@ -1,4 +1,4 @@
-/* global Log, CONFIG, getActiveOrgId, sendBackgroundMessage, GPTTokenizer_o200k_base */
+/* global Log, CONFIG, getActiveOrgId, sendBackgroundMessage */
 'use strict';
 
 // Consumes the single `claudeUsageTrackerStream` message that injections/usage-sse-watcher.js
@@ -11,10 +11,7 @@
 //     turns it into a provisional length/cost estimate (see reportStreamCompletion in
 //     background.js). The background answers on the normal updateConversationData channel.
 //
-// The reply TEXT never leaves this file: it is tokenized here and only the resulting number is
-// sent. That keeps message content out of the background's heap and off disk entirely, which is
-// what PRIVACY.md promises. It also finally puts lib/o200k_base.js to use - it has been loaded
-// into every claude.ai page by the manifest, and unused, all along.
+// The watcher counts locally and passes only a number across the page boundary.
 //
 // Plain callback registry rather than a DOM CustomEvent: every subscriber is a content script
 // sharing this scope, so there is no reason to route through the page's window (which would also
@@ -104,21 +101,6 @@ function shouldApplySseSession(current, incoming) {
 	return !sameWindow || incoming.percentage > current.percentage;
 }
 
-// countTokens is synchronous and runs on the page's main thread, so a very long reply would jank
-// the tab at exactly the wrong moment. Past this we count a prefix and let the caller flag the
-// result as an estimate; the authoritative pass corrects it a second later either way.
-const MAX_TOKENIZED_CHARS = 400 * 1000;
-
-function countAssistantTokens(text) {
-	if (!text) return { tokens: 0, truncated: false };
-	const truncated = text.length > MAX_TOKENIZED_CHARS;
-	const counted = truncated ? text.slice(0, MAX_TOKENIZED_CHARS) : text;
-	// Same arithmetic as TokenCounter's local path in bg-components/tokenManagement.js, sharing
-	// ESTIMATION_MULTIPLIER through CONFIG so the two can't drift apart.
-	const tokens = Math.round(GPTTokenizer_o200k_base.countTokens(counted) * CONFIG.ESTIMATION_MULTIPLIER);
-	return { tokens, truncated };
-}
-
 // Resource timing records every request the page makes, whichever fetch (or XHR) made it, so it
 // tells "the message was never sent from this page" apart from "it was sent past our fetch wrapper".
 // Entries land when the response finishes, i.e. after the reply has streamed.
@@ -140,18 +122,119 @@ function watchCompletionRequests() {
 	}
 }
 
+// Only metadata goes in this in-memory buffer. The clipboard never includes the general debug log.
+const networkTrace = {
+	events: [], firstApi: null, watcherAt: null, lastSendAt: null, intentAt: null,
+	starts: new Map()
+};
+
+function recordNetworkEvent(event) {
+	networkTrace.events.push(event);
+	if (networkTrace.events.length > 200) networkTrace.events.shift();
+}
+
+function networkDiagnosticsText() {
+	const { firstApi, watcherAt, events } = networkTrace;
+	let order = 'unknown';
+	if (firstApi != null && watcherAt != null) {
+		order = watcherAt === firstApi ? 'same millisecond' : watcherAt < firstApi ? 'before' : 'after';
+	}
+	return [`Watcher timing: ${order} | watcher=${watcherAt ?? '?'} firstAPI=${firstApi ?? '?'} (epoch ms)`,
+		`Page streams received: ${pageDiagnostics.streamsReceived} (with usage: ${pageDiagnostics.streamsWithUsage})`,
+		...events.slice().sort((a, b) => a.at - b.at).map(e =>
+			`${e.at} ${e.source} ${e.stage} ${e.method} ${e.path} | context=${e.context} resource=${e.resourceType || '-'} initiator=${e.initiator || '-'} contents=${e.contents ?? '-'} frame=${e.frame ?? '-'} worker=${e.worker ?? '-'} id=${e.id ?? '-'} status=${e.status ?? '-'} type=${e.contentType || '-'} send=${e.send || '-'}`)
+	].join('\n');
+}
+
+function receiveMainNetwork(batch) {
+	if (localStorage.getItem('claude_usage_sse_off') === '1') return;
+	if (Number.isFinite(batch.firstApi)) networkTrace.firstApi = batch.firstApi;
+	let refresh = false;
+	for (const raw of (Array.isArray(batch.events) ? batch.events.slice(-200) : [])) {
+		if (!raw || !Number.isFinite(raw.at) || !['before', 'completed'].includes(raw.stage)) continue;
+		// Pick fields individually: never stringify incoming messages, requests or headers.
+		const e = { at: raw.at, source: 'main', stage: raw.stage, method: raw.method,
+			path: String(raw.path).split(/[?#]/)[0], context: raw.context, id: raw.id,
+			resourceType: raw.resourceType, initiator: raw.initiator, contents: raw.contents,
+			frame: raw.frame, worker: raw.worker, status: raw.status, contentType: raw.contentType };
+		if (e.method === 'POST' && e.stage === 'before') {
+			networkTrace.starts.set(e.id, e.at);
+			if (networkTrace.starts.size > 200) networkTrace.starts.delete(networkTrace.starts.keys().next().value);
+		}
+		if (e.method === 'POST' && e.stage === 'completed') {
+			const started = networkTrace.starts.get(e.id);
+			networkTrace.starts.delete(e.id);
+			if (e.status >= 200 && e.status < 300) {
+				if (COMPLETION_PATH_RE.test(e.path)) e.send = 'known endpoint';
+				else if (e.contentType === 'text/event-stream') e.send = 'stream candidate';
+				else if (networkTrace.intentAt && started >= networkTrace.intentAt && started - networkTrace.intentAt < 3000) e.send = 'composer candidate';
+				// A new JSON/RPC endpoint may be indistinguishable from any other POST.
+				// Recheck usage conservatively without declaring an unrelated request a send.
+				if (e.send) networkTrace.lastSendAt = started ?? e.at;
+				refresh = true;
+			}
+		}
+		recordNetworkEvent(e);
+	}
+	if (refresh) refreshAfterNetworkPost();
+}
+
+// Collapse a burst into one in-flight read and at most one trailing read.
+let networkRefreshPending = false;
+let networkRefreshAgain = false;
+async function refreshAfterNetworkPost() {
+	if (networkRefreshPending) {
+		networkRefreshAgain = true;
+		return;
+	}
+	networkRefreshPending = true;
+	try {
+		do {
+			networkRefreshAgain = false;
+			await sendBackgroundMessage({ type: 'refreshUsageData' });
+		} while (networkRefreshAgain);
+	} catch {} finally { networkRefreshPending = false; }
+}
+
 function initSseBridge() {
 	watchCompletionRequests();
+	// Capture only the gesture time. Never read the composer's value.
+	const markIntent = event => {
+		if (event.isTrusted && event.target?.closest?.('form')?.querySelector('[contenteditable="true"], textarea')) {
+			networkTrace.intentAt = Date.now();
+		}
+	};
+	window.addEventListener('submit', markIntent, true);
+	window.addEventListener('keydown', event => {
+		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing &&
+			event.isTrusted && event.target?.closest?.('[contenteditable="true"],textarea')) networkTrace.intentAt = Date.now();
+	}, true);
+	window.addEventListener('click', event => {
+		if (event.target?.closest?.('button[type="submit"],button[aria-label^="Send"]')) markIntent(event);
+	}, true);
 	// The watcher may have started before this listener existed (see its ping handler).
 	setTimeout(() => window.postMessage({ type: 'claudeUsageTrackerPing' }, window.location.origin), 0);
 	window.addEventListener('message', (event) => {
-		if (event.source !== window || event.origin !== window.location.origin) return;
+		if (event.origin !== window.location.origin) return;
+		if (event.source !== window && event.source?.top !== window) return;
+		if (event.data?.type === 'ccuMainNetwork' && event.source === window) {
+			receiveMainNetwork(event.data);
+			return;
+		}
 		if (event.data?.type === 'claudeUsageTrackerDiag') {
 			const { stage, status, contentType, nativeFetch } = event.data;
-			if (stage === 'installed') {
+			if (stage === 'installed' && event.source === window && event.data.context !== 'iframe') {
+				if (Number.isFinite(event.data.at)) networkTrace.watcherAt = event.data.at;
 				pageDiagnostics.watcherInstalledAt = new Date().toLocaleTimeString();
 				pageDiagnostics.watcherWrappedNativeFetch = nativeFetch;
 				Log(`SSE watcher: installed (wrapped native fetch: ${nativeFetch})`);
+			} else if (stage === 'network' && localStorage.getItem('claude_usage_sse_off') !== '1') {
+				const { transport, method, path } = event.data;
+				recordNetworkEvent({ at: event.data.at, source: 'renderer', stage: transport, method,
+					path: String(path).split(/[?#]/)[0], context: event.data.context, contentType });
+				if (localStorage.getItem('claude_usage_debug_net') === '1') Log(`SSE watcher: ${event.data.context} ${transport} ${method} ${path} ${contentType || ''}`);
+			} else if (stage === 'context' && localStorage.getItem('claude_usage_debug_net') === '1') {
+				Log(`SSE watcher: installed via ${event.data.source} at ${event.data.installedState}; frames=${event.data.frames} Worker=${event.data.worker} SharedWorker=${event.data.sharedWorker}`);
 			} else if (stage === 'completion' || stage === 'timeline') {
 				pageDiagnostics.watcherCompletions.push(`${stage} ${status} ${contentType || 'no content type'}`);
 				Log(`SSE watcher: ${stage} response ${status} (${contentType || 'no content type'})`);
@@ -199,16 +282,10 @@ function reportStreamToBackground(data) {
 	// silently omits it would read ~17% low. With no conversation there is nothing to attach an
 	// estimate to either. A refused send is skipped outright: it generated no reply and created no
 	// message, so pricing its empty text would add the prompt to a conversation that never grew.
-	let counted = null;
-	if (!data.rejected && data.conversationId && CONFIG) {
-		try {
-			counted = countAssistantTokens(data.assistantText);
-		} catch (error) {
-			Log('warn', 'SSE token count failed:', error);
-		}
-	}
-
-	if (!sseLimits && !counted) return;
+	const rawCount = data.rawAssistantTokens;
+	const tokens = !data.rejected && data.conversationId && CONFIG && Number.isSafeInteger(rawCount) && rawCount >= 0
+		? Math.round(rawCount * CONFIG.ESTIMATION_MULTIPLIER) : null;
+	if (!sseLimits && tokens === null) return;
 
 	sendBackgroundMessage({
 		type: 'reportStreamCompletion',
@@ -216,8 +293,8 @@ function reportStreamToBackground(data) {
 		isRetry: !!data.isRetry,
 		sseLimits,
 		// null rather than 0, so the handler can tell "no reply to price" from "an empty reply".
-		assistantTokens: counted ? counted.tokens : null,
-		unreliable: !!data.sawNonTextBlock || !!counted?.truncated,
+		assistantTokens: tokens,
+		unreliable: !!data.sawNonTextBlock,
 		assistantUuid: data.assistantUuid || null,
 		parentUuid: data.parentUuid || null
 	}).catch(error => Log('warn', 'Failed to report stream completion:', error));

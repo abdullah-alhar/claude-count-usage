@@ -206,6 +206,23 @@ class UsageSection {
 		}
 
 		this.renderNotice(usageData);
+		const sendAt = typeof networkTrace !== 'undefined' && networkTrace.lastSendAt;
+		const showAge = sendAt || usageData.loadError || usageData.subscriptionTier === 'claude_free';
+		if (showAge && (sendAt || activeLimits.length || usageData.hasExtraUsageConfigured())) {
+			if (!this.ageLabel) {
+				this.ageLabel = document.createElement('small');
+				this.ageLabel.className = 'text-text-400 text-xs';
+			}
+			const time = usageData.readingAt && new Date(usageData.readingAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+			const retained = usageData.subscriptionTier === 'claude_free' && (sendAt
+				? !(usageData.readingAt >= sendAt) : usageData.retainedReading);
+			const prefix = usageData.loadError ? 'Stale · ' : retained && time ? 'Last known value · ' : '';
+			this.ageLabel.textContent = prefix + (time ? 'Updated ' + time : 'No usage reading yet');
+			barsContainer.appendChild(this.ageLabel);
+		} else if (this.ageLabel) {
+			this.ageLabel.remove();
+			this.ageLabel = null;
+		}
 	}
 
 	// With nothing to draw the section is just a header sitting on top of the footers, which reads
@@ -656,7 +673,11 @@ class UsageUI {
 			limits.weekly = weekly;
 			changed = true;
 		}
-		if (changed) this.renderAll();
+		if (changed) {
+			this.state.usageData.readingAt = Date.now();
+			this.state.usageData.retainedReading = false;
+			this.renderAll();
+		}
 	}
 
 	clearReplyWarning() {

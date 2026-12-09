@@ -57,6 +57,7 @@ const sseUsageCache = new StoredMap("sseUsage");
 // Garbage collection, not freshness: a 7-day window's reset can be that far out, and evicting a
 // still-live weekly would lose a figure no request can recover. Each limit's own resetsAt is what
 // actually decides whether it still means anything - see applySseUsageFallback.
+const lastGoodUsage = new StoredMap('lastGoodUsage');
 const SSE_USAGE_TTL = 8 * 24 * 60 * 60 * 1000;
 
 // One window's worth of merge. Two rules, both about not losing information:
@@ -90,6 +91,7 @@ export async function storeSseUsage(api, limits) {
 	const orgId = api.orgId;
 	const previous = await sseUsageCache.get(orgId) || {};
 	await sseUsageCache.set(orgId, {
+		readingAt: Date.now(),
 		session: mergeSseWindow(previous.session, limits.session),
 		weekly: mergeSseWindow(previous.weekly, limits.weekly)
 	}, SSE_USAGE_TTL);
@@ -124,6 +126,10 @@ async function applySseUsageFallback(usageData, api) {
 	// These percentages only advance when a message is sent, since sending is the only thing that
 	// refreshes them. Between messages they are a floor, never an overstatement - usage within a
 	// window only ever rises.
+	if (applied.length) {
+		usageData.readingAt = stored.readingAt || null;
+		usageData.retainedReading = true;
+	}
 	if (applied.length) await Log("Applied stream usage fallback for:", usageData.orgId, applied);
 }
 
@@ -207,7 +213,11 @@ class ClaudeAPI {
 			usageData.fetchSuccess = true;
 			// Every consumer - the tab push, the popup, reset notifications - comes through here, so the
 			// free-plan fallback is applied once, in the one place that owns building a UsageData.
+			if (usageData.getActiveLimits().length || usageData.hasExtraUsageConfigured()) usageData.readingAt = Date.now();
 			await applySseUsageFallback(usageData, this);
+			if (usageData.subscriptionTier !== 'claude_free') {
+				await lastGoodUsage.set(this.orgId, usageData.toJSON(), SSE_USAGE_TTL);
+			}
 			return usageData;
 		} catch (err) {
 			await Log("warn", "getUsageData failed:", err);
@@ -220,6 +230,12 @@ class ClaudeAPI {
 				fetchSuccess: false,
 				errorDetails: err.message || String(err)
 			});
+			const previous = await lastGoodUsage.get(this.orgId);
+			if (previous && subscriptionTier !== 'claude_free' &&
+				(subscriptionTier === 'unknown' || previous.subscriptionTier === subscriptionTier)) {
+				Object.assign(errorUsage, UsageData.fromJSON({ ...previous, loadError: true,
+					fetchSuccess: false, errorDetails: errorUsage.errorDetails }));
+			}
 			await applySseUsageFallback(errorUsage, this);
 			return errorUsage;
 		}

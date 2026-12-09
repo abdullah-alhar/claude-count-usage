@@ -20,3 +20,23 @@ const desktopSseWatcherLoaded = new Promise(resolve => {
 	};
 	root.appendChild(script);
 });
+
+// Count text in the same world that reads it. Leave the early fetch hook off the critical path.
+function loadPageTokenizer() {
+	const script = document.createElement('script');
+	script.src = chrome.runtime.getURL('lib/o200k_base.js');
+	script.onload = script.onerror = () => script.remove();
+	(document.head || document.documentElement).appendChild(script);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadPageTokenizer, { once: true });
+else loadPageTokenizer();
+
+if (window !== window.top) {
+	window.addEventListener('message', event => {
+		if (event.source === window && event.origin === location.origin &&
+			['claudeUsageTrackerDiag', 'claudeUsageTrackerStream'].includes(event.data?.type)) {
+			window.top.postMessage(event.data, location.origin);
+		}
+	});
+	desktopSseWatcherLoaded.then(() => window.postMessage({ type: 'claudeUsageTrackerPing' }, location.origin));
+}

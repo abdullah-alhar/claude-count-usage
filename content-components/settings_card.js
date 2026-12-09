@@ -684,6 +684,14 @@ class SettingsCard {
 		head.appendChild(debugToggleBtn);
 		head.appendChild(debugCopyBtn);
 		row.appendChild(head);
+		row.appendChild(this.createButton('Copy network diagnostics', 'secondary', async () => {
+			try {
+				await navigator.clipboard.writeText(networkDiagnosticsText());
+				debugStatus.textContent = localize('settings.debug_copied');
+			} catch {
+				debugStatus.textContent = 'Clipboard unavailable';
+			}
+		}));
 
 		const debugLogView = this.el('pre', 'ut-settings-log-view bg-bg-100 text-text-300');
 		debugLogView.style.display = 'none';

@@ -111,6 +111,28 @@ function choppy(buffer, sizes) {
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 
 (async () => {
+	// Synthetic probe: an unrecognised API path is discoverable without exposing its query or body.
+	const events = [];
+	let onPing;
+	const debugWindow = {
+		location: fakeWindow.location,
+		frames: [],
+		addEventListener: (_, fn) => { onPing = fn; },
+		postMessage: data => events.push(data),
+		fetch: async () => new Response(null, { status: 204 })
+	};
+	vm.runInNewContext(fs.readFileSync(path.join(rootDir, 'injections', 'sse-watcher.js'), 'utf8'), {
+		window: debugWindow, Request, Headers, URL, TextDecoder, localStorage: { getItem: () => null }
+	});
+	const probe = new Request('https://claude.ai/api/test-send?secret-query', { method: 'POST', body: 'secret-body' });
+	await debugWindow.fetch(probe);
+	await debugWindow.fetch('/api/test-send?other');
+	onPing({ source: debugWindow, data: { type: 'claudeUsageTrackerPing' } });
+	const paths = events.filter(event => event.stage === 'network');
+	assert(paths.length === 1 && paths[0].path === '/api/test-send' && paths[0].method === 'POST',
+		'startup diagnostics report an unknown API path once for Request and relative URL inputs');
+	assert(!JSON.stringify(events).includes('secret-'), 'diagnostics omit query strings and request bodies');
+
 	console.log('\nsse-watcher: bard StreamTimeline (Connect/protobuf)');
 
 	assert(posted.some(m => m.type === 'claudeUsageTrackerDiag' && m.stage === 'installed'), 'watcher announces itself on install');
@@ -121,11 +143,11 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	const stream = Buffer.concat([
 		envelope(appendEvent('Hi Sajeer! What can I help you with tonight?')),
 		envelope(limitEvent(messageLimit({
-			'5h': { status: 1, seconds: 1791747600, utilization: 0.03 },
-			'7d': { status: 1, seconds: 1792184400 } // utilization 0 is omitted on the wire
+			'5h': { status: 1, seconds: 1893456000, utilization: 0.25 },
+			'7d': { status: 1, seconds: 1893974400 } // utilization 0 is omitted on the wire
 		})), { gzip: true }),
 		envelope(appendEvent('more text')),
-		envelope(limitEvent(messageLimit({ '5h': { status: 3, seconds: 1791747600, utilization: 0.98 } }, 3))),
+		envelope(limitEvent(messageLimit({ '5h': { status: 3, seconds: 1893456000, utilization: 0.98 } }, 3))),
 		envelope(Buffer.from('{}'), { end: true }),
 		envelope(limitEvent(messageLimit({ '5h': { status: 1, seconds: 1, utilization: 0.5 } }))) // after end: ignored
 	]);
@@ -150,8 +172,8 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	assert(first.streamOrgId === 'org-1', 'org comes from the request header');
 	assert(first.messageLimit.type === 'within_limit', 'MessageLimit status maps to the JSON type');
 	assert(first.messageLimit.windows['5h'].status === 'within_limit', '5h window status');
-	assert(first.messageLimit.windows['5h'].resets_at === 1791747600, '5h resets_at is unix seconds');
-	assert(Math.abs(first.messageLimit.windows['5h'].utilization - 0.03) < 1e-12, '5h utilization read from the double');
+	assert(first.messageLimit.windows['5h'].resets_at === 1893456000, '5h resets_at is unix seconds');
+	assert(Math.abs(first.messageLimit.windows['5h'].utilization - 0.25) < 1e-12, '5h utilization read from the double');
 	assert(first.messageLimit.windows['7d'].utilization === 0, 'omitted utilization reads as 0, like claude.ai\'s converter');
 	assert(second.messageLimit.windows['5h'].status === 'exceeded_limit', 'exceeded window keeps its status');
 
@@ -164,7 +186,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	});
 	vm.runInContext(fs.readFileSync(path.join(rootDir, 'content-components', 'sse_bridge.js'), 'utf8'), bridgeContext);
 	const limits = bridgeContext.parseSseLimits(first.messageLimit);
-	assert(limits.session.percentage === 3 && limits.weekly.percentage === 0, 'sse_bridge reads session 3% / weekly 0% from it');
+	assert(limits.session.percentage === 25 && limits.weekly.percentage === 0, 'sse_bridge reads session 25% / weekly 0% from it');
 	assert(bridgeContext.parseSseLimits(second.messageLimit).session.percentage === 100, 'sse_bridge shows an exceeded window as 100%');
 
 	console.log('\nsse-watcher: bard StreamTimeline (Connect JSON)');
@@ -172,17 +194,17 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	const jsonFrame = envelope(Buffer.from(JSON.stringify({ event: { messageLimit: {
 		status: 'MESSAGE_LIMIT_STATUS_WITHIN_LIMIT',
 		windows: {
-			'5h': { status: 'MESSAGE_LIMIT_STATUS_WITHIN_LIMIT', resetsAt: '2026-10-11T20:00:00Z', utilization: 0.25 },
-			'7d': { status: 1, resetsAt: '2026-10-16T20:00:00Z', utilization: 0.01 }
+			'5h': { status: 'MESSAGE_LIMIT_STATUS_WITHIN_LIMIT', resetsAt: '2030-01-01T20:00:00Z', utilization: 0.25 },
+			'7d': { status: 1, resetsAt: '2030-01-06T20:00:00Z', utilization: 0.01 }
 		}
 	} } })), { gzip: true });
 	let timeline;
 	fetchResponses.push(new Response(new ReadableStream({
 		start(controller) { timeline = controller; }
 	}), { headers: { 'content-type': 'application/connect+json; charset=utf-8' } }));
-	const jsonResponse = await context.window.fetch('/v1/code/rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline?test=1', {
+	const jsonResponse = await context.window.fetch(new Request('https://claude.ai/v1/code/rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline?test=1', {
 		headers: { 'x-organization-uuid': 'org-1' }
-	});
+	}));
 	for (const chunk of choppy(jsonFrame, [3, 40, 1])) timeline.enqueue(chunk);
 	const pageReader = jsonResponse.body.getReader();
 	let readBytes = 0;
@@ -192,7 +214,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	assert(jsonUsage.length === 1 && jsonUsage[0].streamOrgId === 'org-1', 'Connect JSON reports usage for the request org before the timeline closes');
 	const jsonLimits = bridgeContext.parseSseLimits(jsonUsage[0].messageLimit);
 	assert(jsonLimits.session.percentage === 25 && jsonLimits.weekly.percentage === 1, 'Connect JSON updates both usage windows');
-	assert(jsonLimits.session.resetsAt === Date.parse('2026-10-11T20:00:00Z'), 'Connect JSON preserves the reset time');
+	assert(jsonLimits.session.resetsAt === Date.parse('2030-01-01T20:00:00Z'), 'Connect JSON preserves the reset time');
 	timeline.close();
 	assert((await pageReader.read()).done, 'the app can finish reading the same timeline');
 
@@ -203,7 +225,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	fetchResponses.push(streamResponse([Buffer.from('not a connect stream at all, just bytes')], 'text/plain'));
 	await context.window.fetch('/api/organizations/o/chat_conversations/c?tree=True');
 	await settle();
-	assert(posted.length === 0, 'non-stream requests are left alone');
+	assert(posted.every(m => m.stage === 'network'), 'non-stream requests only produce metadata');
 
 	fetchResponses.push(streamResponse([Buffer.from([0x00, 0xff, 0xff, 0xff, 0xff, 1, 2, 3])]));
 	await context.window.fetch('/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline', { method: 'POST' });

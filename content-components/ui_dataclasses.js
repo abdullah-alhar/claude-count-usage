@@ -46,6 +46,8 @@ class UsageData {
 		this.orgId = data.orgId || null;
 		this.loadError = data.loadError === true;
 		this.fetchSuccess = data.fetchSuccess ?? (!this.loadError && (data.limits ? true : false));
+		this.readingAt = data.readingAt || null;
+		this.retainedReading = data.retainedReading === true;
 		this.errorDetails = data.errorDetails || null;
 	}
 
@@ -309,6 +311,8 @@ class UsageData {
 			orgId: this.orgId,
 			loadError: this.loadError,
 			fetchSuccess: this.fetchSuccess,
+			readingAt: this.readingAt,
+			retainedReading: this.retainedReading,
 			errorDetails: this.errorDetails
 		};
 	}

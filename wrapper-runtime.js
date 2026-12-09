@@ -79,6 +79,88 @@ function firstExistingDir(dirs) {
 
 const extensionsBySession = new WeakMap();
 
+// Electron supplies frame attribution for some requests. A missing frame is ambiguous.
+function shapeNetworkEvent(details, stage) {
+  const url = new URL(details.url);
+  const headers = details.responseHeaders || {};
+  const typeKey = Object.keys(headers).find(key => key.toLowerCase() === 'content-type');
+  const type = typeKey && [].concat(headers[typeKey])[0];
+  let initiator = 'unknown';
+  try { initiator = new URL(details.initiator).origin; } catch {}
+  const frame = details.frame;
+  // A worker script download and a missing frame do not establish the initiator of a POST.
+  const worker = details.serviceWorkerVersionId ?? details.workerThreadId ?? null;
+  const context = worker !== null ? 'worker' : frame ? (frame.parent ? 'iframe' : 'page') : 'unknown';
+  return {
+    at: Math.round(details.timestamp ?? Date.now()), stage, id: details.id,
+    method: details.method, path: url.pathname, resourceType: details.resourceType,
+    initiator, contents: details.webContentsId ?? null, context, worker, frame: frame?.routingId ?? null,
+    status: details.statusCode ?? null, contentType: type ? type.split(';')[0].trim().toLowerCase() : ''
+  };
+}
+
+const networkViews = new WeakMap();
+function networkView(wc) {
+  if (!networkViews.has(wc)) networkViews.set(wc, { pending: [], firstApi: null, ready: false });
+  return networkViews.get(wc);
+}
+
+function flushNetworkView(wc, view) {
+  if (!view.ready || view.timer || !view.pending.length) return;
+  view.timer = setTimeout(() => {
+    view.timer = null;
+    if (wc.isDestroyed() || !isClaudeUrl(wc.getURL()) || networkViews.get(wc) !== view) return;
+    const batch = { events: view.pending.splice(0), firstApi: view.firstApi };
+    wc.executeJavaScript("if (location.origin === 'https://claude.ai') window.postMessage(" +
+      JSON.stringify({ type: 'ccuMainNetwork', ...batch }) + ", location.origin)").catch(() => {});
+  }, 25);
+}
+
+const tracedSessions = new WeakSet();
+function registerNetworkTrace(sess) {
+  if (tracedSessions.has(sess)) return;
+  tracedSessions.add(sess);
+  const filter = { urls: ['https://claude.ai/*'] };
+  function observe(details, stage) {
+    const event = shapeNetworkEvent(details, stage);
+    let wc = details.webContents || (details.webContentsId && webContents.fromId(details.webContentsId));
+    if (!wc) {
+      // Worker requests can lack a window ID. Never forward them across sessions or guess between tabs.
+      const candidates = webContents.getAllWebContents().filter(w => w.session === sess && isClaudeUrl(w.getURL()));
+      if (candidates.length !== 1) return;
+      wc = candidates[0];
+    }
+    if (stage === 'before' && event.resourceType === 'mainFrame') networkViews.delete(wc);
+    const view = networkView(wc);
+    if (view.disabled) return;
+    if (stage === 'before' && view.firstApi === null && /\/(?:api|[^/]*rpc)\//i.test(event.path)) view.firstApi = event.at;
+    view.pending.push(event);
+    if (view.pending.length > 200) view.pending.shift();
+    flushNetworkView(wc, view);
+  }
+  // Register at session creation, before the host loads. Always allow its original request.
+  sess.webRequest.onBeforeRequest(filter, (details, callback) => {
+    try { observe(details, 'before'); } catch {} finally { callback({}); }
+  });
+  sess.webRequest.onCompleted(filter, details => { try { observe(details, 'completed'); } catch {} });
+}
+
+// Register before navigation, including sessions created for a partitioned Claude window.
+function registerWatcherPreload(sess) {
+  registerNetworkTrace(sess);
+  const primary = path.basename(__dirname) === 'runtime.old' ? PREVIOUS_EXTENSION_DIR : USER_EXTENSION_DIR;
+  const dir = firstExistingDir([primary, PREVIOUS_EXTENSION_DIR, BUNDLED_EXTENSION_DIR]);
+  const filePath = dir && path.join(dir, 'injections', 'sse-watcher.js');
+  if (!filePath || !fs.existsSync(filePath) || !sess.registerPreloadScript) return;
+  try {
+    if (!sess.getPreloadScripts().some(script => script.id === 'ccu-usage-watcher')) {
+      sess.registerPreloadScript({ type: 'frame', id: 'ccu-usage-watcher', filePath });
+    }
+  } catch { /* Older Desktop builds still use the manifest and script-tag loader. */ }
+}
+app.on('session-created', registerWatcherPreload);
+app.whenReady().then(() => registerWatcherPreload(session.defaultSession));
+
 async function loadExtensionFrom(dir, sess) {
   const loader = sess.extensions && typeof sess.extensions.loadExtension === 'function' ? sess.extensions : sess;
   const version = updater.readExtensionVersion(dir);
@@ -298,6 +380,18 @@ app.on('browser-window-created', (event, win) => {
 app.on('web-contents-created', (_event, contents) => {
   contents.on('console-message', (details, level, message) => {
     const text = details.message || (typeof message === 'string' ? message : '');
+    if ((text === 'CCU_NETWORK_READY' || text === 'CCU_NETWORK_OFF') && isClaudeUrl(contents.getURL()) &&
+        (!details.frame || details.frame === contents.mainFrame)) {
+      const view = networkView(contents);
+      view.disabled = text === 'CCU_NETWORK_OFF';
+      view.ready = !view.disabled;
+      if (view.disabled) {
+        view.pending.length = 0;
+        view.firstApi = null;
+      }
+      flushNetworkView(contents, view);
+      return;
+    }
     if (text.startsWith('[CCU]') || text.startsWith('[UsageTracker]')) {
       console.log('[Renderer]', text);
     }

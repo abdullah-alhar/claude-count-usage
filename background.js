@@ -37,6 +37,7 @@ const LOCK_TIMEOUT = 30000;  // 30 seconds - if a task takes longer, something's
 // inside it is deferred to its end. Prevents rapid back-to-back messages from hammering the endpoint. Completely independent
 // of the manual Refresh button's 2-second UI cooldown in settings_card.js.
 const POST_STREAM_COOLDOWN_MS = 10_000;  // 10 seconds
+let lastUsageAttemptFailed = false;
 let lastUsageFetchMs = 0;  // epoch ms of last successful /usage fetch (shared across all codepaths)
 let deferredPostStreamRefresh = null;  // timer for a post-stream fetch pushed past the cooldown
 let pendingRequests;
@@ -358,10 +359,11 @@ messageRegistry.register('getMonkeypatchPatterns', () => INTERCEPT_PATTERNS);
 async function refreshUsage(api, orgId) {
 	const refreshStartedAt = Date.now();
 	const usageData = await api.getUsageData();
-	// Record the timestamp regardless of whether the response was an error — a 500 still consumed
-	// the request, and we don't want the next message to immediately retry a broken endpoint.
-	lastUsageFetchMs = Date.now();
-	await scheduleResetNotifications(orgId, usageData);
+	lastUsageAttemptFailed = usageData.fetchSuccess !== true;
+	if (!lastUsageAttemptFailed) {
+		lastUsageFetchMs = Date.now();
+		await scheduleResetNotifications(orgId, usageData);
+	}
 	await updateAllTabsWithUsage(usageData, refreshStartedAt);
 	return usageData;
 }
@@ -595,39 +597,11 @@ async function handleMessageFromContent(message, sender) {
 
 
 //#region Network handling
-async function parseRequestBody(requestBody) {
-	if (!requestBody?.raw?.[0]?.bytes) return undefined;
-
-	if (requestBody.fromMonkeypatch) {
-		const body = requestBody.raw[0].bytes;
-		try {
-			return JSON.parse(body);
-		} catch (e) {
-			try {
-				const params = new URLSearchParams(body);
-				const formData = {};
-				for (const [key, value] of params) {
-					formData[key] = value;
-				}
-				return formData;
-			} catch (e) {
-				return undefined;
-			}
-		}
-	} else {
-		try {
-			const text = new TextDecoder().decode(requestBody.raw[0].bytes);
-			return JSON.parse(text);
-		} catch (e) {
-			return undefined;
-		}
-	}
-}
-
 async function runAuthoritativePass({ orgId, conversationId, api, tabId }) {
 	await Log("Running authoritative pass for", conversationId);
 
-	const usageData = await api.getUsageData();
+	// The tree GET also arrives when the page watcher missed the reply.
+	const usageData = await refreshUsage(api, orgId);
 	const conversation = await api.getConversation(conversationId);
 	const tree = await conversation.getData(true);
 	const turnUuid = tree?.current_leaf_message_uuid || null;
@@ -669,8 +643,6 @@ async function runAuthoritativePass({ orgId, conversationId, api, tabId }) {
 			{ ...pendingRequest, settled: true });
 	}
 
-	await scheduleResetNotifications(orgId, usageData);
-	await updateAllTabsWithUsage(usageData);
 	await updateTabWithConversationData(tabId, conversationData);
 
 	await conversationCache.set(conversationId, conversationData.toJSON(), CONVERSATION_CACHE_TTL);
@@ -806,13 +778,11 @@ async function scheduleResetNotifications(orgId, usageData) {
 
 // Listen for message sending
 async function onBeforeRequestHandler(details) {
-	await Log("Intercepted request:", details.url);
-	await Log("Intercepted body:", details.requestBody);
+	await Log("Intercepted request:", new URL(details.url).pathname);
 	if (details.method === "POST" &&
 		(details.url.includes("/completion") || details.url.includes("/retry_completion"))) {
-		await Log("Request sent - URL:", details.url);
-		const requestBodyJSON = await parseRequestBody(details.requestBody);
-		await Log("Request sent - Body:", { ...requestBodyJSON, tools: requestBodyJSON?.tools?.length ?? 0 });
+		await Log("Request sent - URL:", new URL(details.url).pathname);
+		const requestBodyJSON = details.summary;
 		const urlParts = details.url.split('/');
 		const orgId = urlParts[urlParts.indexOf('organizations') + 1];
 		await tokenStorageManager.addOrgId(orgId);
@@ -845,33 +815,10 @@ async function onBeforeRequestHandler(details) {
 		}
 		await Log(`Message sent - conversation ${conversationId}, turn ${turnUuid}`);
 
-		const toolDefs = requestBodyJSON?.tools?.filter(tool =>
-			tool.name && !['artifacts_v0', 'repl_v0'].includes(tool.type)
-		)?.map(tool => ({
-			name: tool.name,
-			description: tool.description || '',
-			schema: JSON.stringify(tool.input_schema || {})
-		})) || [];
-		await Log("Tool definitions:", toolDefs.map(t => t.name));
-
-		let toolTokens = 0;
-		try {
-			for (const tool of toolDefs) {
-				toolTokens += tokenCounter.countTextLocal(`${tool.name} ${tool.description} ${tool.schema}`);
-			}
-		} catch (error) {
-			await Log("warn", "Failed to size tool definitions:", error);
-		}
-
-		// PRIVACY: Only the token COUNT is stored, never the message text itself.
-		let promptTokens = 0;
-		let hasAttachments = false;
-		try {
-			promptTokens = tokenCounter.countTextLocal(requestBodyJSON?.prompt || '');
-			hasAttachments = !!(requestBodyJSON?.attachments?.length || requestBodyJSON?.files?.length);
-		} catch (error) {
-			await Log("warn", "Failed to size outgoing message:", error);
-		}
+		const multiplier = tokenCounter.ESTIMATION_MULTIPLIER;
+		const promptTokens = Math.round((requestBodyJSON?.promptCount || 0) * multiplier);
+		const toolTokens = (requestBodyJSON?.toolCounts || []).reduce((total, n) => total + Math.round(n * multiplier), 0);
+		const hasAttachments = requestBodyJSON?.hasAttachments === true;
 
 		await Log('onBeforeRequest: storing modelVersion:', modelVersion, '| class:', model);
 		await setPendingRequest(orgId, conversationId, turnUuid, {
@@ -893,7 +840,7 @@ async function onBeforeRequestHandler(details) {
 	if (details.method === "PUT" && details.url.includes("/account_profile")) {
 		await invalidateProfileTokens(await requestActiveOrgId(details.tabId));
 
-		const body = await parseRequestBody(details.requestBody);
+		const body = details.summary;
 		const bodyLocale = body?.locale;
 		const override = await getStorageValue('languageOverride', null);
 		if (bodyLocale && !override) {
@@ -1038,7 +985,8 @@ const UPDATE_CHECK_ALARM = 'updateCheck';
 async function runUsageHeartbeat(reason) {
 	if (heartbeatInFlight) return false;
 	const sinceLast = Date.now() - lastUsageFetchMs;
-	if (sinceLast < HEARTBEAT_MIN_GAP_MS) {
+	if (!lastUsageAttemptFailed && lastUsageFetchMs > 0 &&
+		(reason === 'online' || sinceLast < HEARTBEAT_MIN_GAP_MS)) {
 		await Log(`Usage heartbeat (${reason}) skipped - last fetch ${sinceLast}ms ago`);
 		return false;
 	}
@@ -1048,7 +996,11 @@ async function runUsageHeartbeat(reason) {
 		if (tabs.length === 0) return false;
 		const orgId = await requestActiveOrgId(tabs[0]);
 		if (!orgId) return false;
-		await refreshUsage(getStrategy().apiForTab(tabs[0], orgId), orgId);
+		const result = await refreshUsage(getStrategy().apiForTab(tabs[0], orgId), orgId);
+		if (!result.fetchSuccess) {
+			await Log("warn", `Usage heartbeat (${reason}) failed`);
+			return false;
+		}
 		await Log(`Usage heartbeat (${reason}) refreshed org ${orgId}`);
 		return true;
 	} catch (error) {
@@ -1108,6 +1060,7 @@ messageRegistry.register('electronPageReady', async () => {
 });
 
 // Returning to the window is when stale numbers are most noticeable.
+messageRegistry.register('usageOnline', () => runUsageHeartbeat('online'));
 messageRegistry.register('electronTabActivated', () => {
 	runUsageHeartbeat('focus');
 	return true;

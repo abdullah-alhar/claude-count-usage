@@ -605,6 +605,12 @@ browser.runtime.onMessage.addListener(async (message) => {
 	if (message.type === 'getActiveModel') {
 		return await getCurrentModel();
 	}
+	if (message.action === 'fetchInPage') {
+		const org = getActiveOrgId();
+		if (!org || message.url !== `https://claude.ai/api/organizations/${encodeURIComponent(org)}/usage`) return null;
+		const response = await fetch(message.url, { credentials: 'same-origin', redirect: 'error' });
+		return { status: response.status, data: response.ok ? await response.json() : null };
+	}
 	if (message.action === "getOrgID") {
 		return Promise.resolve({ orgId: getActiveOrgId() });
 	}

@@ -7,54 +7,41 @@
 
 	const originalFetch = window.fetch;
 
-	async function getBodyDetails(body) {
-		if (!body) return null;
-
-		// If it's already a string (like JSON), just pass it through
-		if (typeof body === 'string') {
-			return { raw: [{ bytes: body }], fromMonkeypatch: true };
-		}
-
-		// Handle FormData and other complex types
-		if (body instanceof FormData) {
-			const text = Array.from(body.entries())
-				.map(entry => entry[0] + '=' + entry[1])
-				.join('&');
-			return { raw: [{ bytes: text }], fromMonkeypatch: true };
-		}
-
-		// For everything else, try to stringify
-		try {
-			return { raw: [{ bytes: JSON.stringify(body) }], fromMonkeypatch: true };
-		} catch (e) {
-			console.error('Failed to serialize body:', e);
-			return null;
-		}
+	// Derive counts in the caller's world. Neither the request body nor prompt crosses the bridge.
+	function summarize(body) {
+		if (typeof body !== 'string') return {};
+		let data;
+		try { data = JSON.parse(body); } catch { return { locale: new URLSearchParams(body).get('locale') }; }
+		if (!data) return {};
+		const count = text => text && window.GPTTokenizer_o200k_base ? window.GPTTokenizer_o200k_base.countTokens(text) : 0;
+		const tools = Array.isArray(data.tools) ? data.tools : [];
+		return { model: data.model, locale: data.locale, turn_message_uuids: {
+			assistant_message_uuid: data.turn_message_uuids?.assistant_message_uuid
+		}, promptCount: count(data.prompt), hasAttachments: !!(data.attachments?.length || data.files?.length),
+			toolCounts: tools.filter(t => t?.name && !['artifacts_v0', 'repl_v0'].includes(t.type))
+				.map(t => count(t.name + ' ' + (t.description || '') + ' ' + JSON.stringify(t.input_schema || {}))) };
 	}
 
 	window.fetch = async (...args) => {
 		const [input, config] = args;
 
+		// A Request passed between frames belongs to a different constructor.
 		let url;
-		if (input instanceof URL) {
-			url = input.href;
-		} else if (typeof input === 'string') {
-			url = input;
-		} else if (input instanceof Request) {
-			url = input.url;
-		}
-		if (url.startsWith('/')) {
-			url = 'https://claude.ai' + url;
+		try {
+			url = new URL(input?.url ?? input, window.location.href).href;
+		} catch {
+			return originalFetch(...args);
 		}
 
 		const details = {
 			url: url,
-			method: config?.method || 'GET',
-			requestBody: config?.body ? await getBodyDetails(config.body) : null
+			method: config?.method || input?.method || 'GET'
 		};
 
 		if (patterns.onBeforeRequest.regexes.some(pattern => new RegExp(pattern).test(url))) {
-			window.dispatchEvent(new CustomEvent('interceptedRequest', { detail: details }));
+			let summary = {};
+			try { summary = summarize(config?.body); } catch {}
+			window.dispatchEvent(new CustomEvent('interceptedRequest', { detail: { ...details, summary } }));
 		}
 
 		const response = await originalFetch(...args);

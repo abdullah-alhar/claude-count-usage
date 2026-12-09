@@ -16,6 +16,7 @@
 			"js": [
 				"content-components/electron_sse_loader.js"
 			],
+			"all_frames": true,
 			"run_at": "document_start"
 		},
 		{
@@ -24,7 +25,6 @@
 			],
 			"js": [
 				"lib/browser-polyfill.min.js",
-				"lib/o200k_base.js",
 				"content-components/localization.js",
 				"content-components/content_utils.js",
 				"content-components/sse_bridge.js",
@@ -43,6 +43,7 @@
 				"injections/sse-watcher.js"
 			],
 			"world": "MAIN",
+			"all_frames": true,
 			"run_at": "document_start"
 		}
 	],

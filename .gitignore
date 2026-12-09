@@ -84,3 +84,13 @@ firebaserc
 *.key
 credentials.json
 serviceAccountKey.json
+
+# Craft Anything working files (never commit)
+craft.json
+feed.json
+usage.json
+inbox/
+investigation.cany/
+capture/
+v1.8.1-verification.txt
+*.cany/

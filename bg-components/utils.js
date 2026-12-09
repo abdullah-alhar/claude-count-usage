@@ -405,11 +405,10 @@ async function removeStorageValue(key) {
 // Background -> Content messaging
 async function sendTabMessage(tabId, message, maxRetries = 10, delay = 100) {
 	let counter = maxRetries;
-	await Log("Sending message to tab:", tabId, message);
+	await Log("Sending message to tab:", tabId, message.type || message.action);
 	while (counter > 0) {
 		try {
 			const response = await browser.tabs.sendMessage(tabId, message);
-			await Log("Got response from tab:", response);
 			return response;
 		} catch (error) {
 			if (error.message?.includes('Receiving end does not exist')) {

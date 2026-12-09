@@ -9,8 +9,7 @@
 //
 // Emits exactly one `claudeUsageTrackerStream` postMessage per completion, once the stream ends
 // (whether it ended cleanly or the user stopped generation). content-components/sse_bridge.js is
-// the only consumer; it counts the reply's tokens in-page so the text itself never leaves the
-// page world.
+// the only consumer. Only the token count crosses out of the page world.
 //
 // ---------------------------------------------------------------------------------------------
 // Stream format, as observed 2026-08-20 (claude-fable-5, Max plan), by teeing the body in the
@@ -64,7 +63,15 @@
 // Delivery is bursty, not token-by-token: an entire short response can arrive as a single
 // text_delta. Do not assume deltas are small or numerous.
 // ---------------------------------------------------------------------------------------------
-(function () {
+(function startWatcher(install) {
+	// The session preload runs in an isolated world. Only the unprivileged watcher crosses.
+	if (window.location.origin !== 'https://claude.ai') return;
+	if (typeof process !== 'undefined' && process.contextIsolated && typeof require === 'function') {
+		require('electron').contextBridge.executeInMainWorld({ func: install, args: ['preload'] });
+	} else {
+		install(window.document?.currentScript ? 'script tag' : 'manifest');
+	}
+})(function installWatcher(source) {
 	'use strict';
 
 	// Loaded by the manifest's MAIN-world entry and, on Claude Desktop, also by a script tag from
@@ -107,18 +114,102 @@
 		} catch (e) { /* diagnostics must never break the page */ }
 	};
 
+	// Keep startup events until the content bridge is listening, including in child frames.
+	let debugNet = false;
+	try { debugNet = localStorage.getItem('claude_usage_debug_net') === '1'; } catch {}
+	const installedState = window.document?.readyState;
+	const installedAt = Date.now();
+	const seenPaths = new Set();
+	const context = window.top && window.top !== window ? 'iframe' : 'page';
+	const backlog = [];
+	let bridgeReady = false;
+	function trace(transport, method, input, contentType = '') {
+		try {
+			if (localStorage.getItem('claude_usage_sse_off') === '1') return;
+			const url = new URL(input?.url ?? input, window.location.href || window.location.origin);
+			if (url.hostname && url.hostname !== 'claude.ai') return;
+			const path = /^(https?|wss?):$/.test(url.protocol) ? url.pathname : '';
+			const creation = transport === 'Worker' || transport === 'SharedWorker';
+			const interesting = /chat_conversations|rpc|completion|PerformAction|StreamTimeline|stream|timeline/i.test(path);
+			if (!creation && !interesting && !(transport === 'fetch' && /\/api\//i.test(path))) return;
+			if (transport === 'fetch' && !interesting) {
+				if (seenPaths.has(path)) return;
+				if (seenPaths.size >= 200) seenPaths.delete(seenPaths.values().next().value);
+				seenPaths.add(path);
+			}
+			const target = url.origin + path;
+			const entry = { transport, context, method, path, contentType: contentType.split(';')[0], at: Date.now(),
+				completion: COMPLETION_RE.test(target) || /[/.]ConversationService\/PerformAction$/.test(path),
+				timeline: TIMELINE_RE.test(target) };
+			if (bridgeReady) diag('network', entry);
+			else {
+				if (backlog.length === 200) backlog.shift();
+				backlog.push(entry);
+			}
+		} catch {}
+	}
+	{
+		for (const name of ['Worker', 'SharedWorker', 'WebSocket', 'EventSource']) {
+			if (!window[name]) continue;
+			window[name] = new Proxy(window[name], {
+				construct(target, args, newTarget) {
+					const instance = Reflect.construct(target, args, newTarget);
+					trace(name, 'open', args[0]);
+					return instance;
+				}
+			});
+		}
+		const socket = window.WebSocket?.prototype;
+		if (socket?.send) {
+			const send = socket.send;
+			socket.send = function (...args) {
+				trace('WebSocket', 'SEND', this.url);
+				return send.apply(this, args);
+			};
+		}
+		const xhr = window.XMLHttpRequest?.prototype;
+		if (xhr) {
+			const requests = new WeakMap();
+			const { open, send, setRequestHeader } = xhr;
+			xhr.open = function (method, url, ...rest) {
+				const result = open.call(this, method, url, ...rest);
+				requests.set(this, { method, url, type: '' });
+				trace('XHR.open', method, url);
+				return result;
+			};
+			xhr.setRequestHeader = function (name, value) {
+				if (String(name).toLowerCase() === 'content-type' && requests.has(this)) requests.get(this).type = String(value);
+				return setRequestHeader.call(this, name, value);
+			};
+			xhr.send = function (...args) {
+				const req = requests.get(this);
+				if (req) trace('XHR.send', req.method, req.url, req.type);
+				return send.apply(this, args);
+			};
+		}
+		const beacon = window.navigator?.sendBeacon;
+		if (beacon) window.navigator.sendBeacon = function (url, ...args) {
+			trace('sendBeacon', 'POST', url, args[0] instanceof Blob ? args[0].type : '');
+			return beacon.call(this, url, ...args);
+		};
+	}
+
 	window.fetch = async function (...args) {
+		const [input, init] = args;
+		{
+			try {
+				trace('fetch', init?.method || input?.method || 'GET', input,
+					new Headers(init?.headers || input?.headers).get('content-type') || '');
+			} catch {}
+		}
 		const response = await prevFetch.apply(this, args);
 
 		let match;
 		let isTimeline = false;
 		try {
 			const input = args[0];
-			let url = input instanceof Request ? input.url
-				: input instanceof URL ? input.href
-					: String(input ?? '');
-			if (url.startsWith('/')) url = 'https://claude.ai' + url;
-			const path = url.split('?')[0];
+			const url = new URL(input?.url ?? input, window.location.href || window.location.origin);
+			const path = url.origin + url.pathname;
 			isTimeline = TIMELINE_RE.test(path);
 			match = isTimeline ? null : COMPLETION_RE.exec(path);
 		} catch (e) {
@@ -159,12 +250,16 @@
 	try {
 		nativeFetch = /\[native code\]/.test(Function.prototype.toString.call(prevFetch));
 	} catch (e) { /* leave unknown */ }
-	diag('installed', { nativeFetch });
-
-	// sse_bridge.js asks once it is listening. On Claude Desktop the manifest's MAIN-world copy runs at
-	// document_start, long before the content scripts, so its first 'installed' has nobody to hear it.
+	const announce = () => diag('installed', { nativeFetch, source, context, at: installedAt,
+		state: installedState });
+	announce();
 	window.addEventListener('message', (event) => {
-		if (event.source === window && event.data?.type === 'claudeUsageTrackerPing') diag('installed', { nativeFetch });
+		if (event.source !== window || event.data?.type !== 'claudeUsageTrackerPing') return;
+		bridgeReady = true;
+		announce();
+		if (debugNet) diag('context', { source, context, installedState, frames: window.frames.length,
+			worker: typeof window.Worker, sharedWorker: typeof window.SharedWorker });
+		for (const entry of backlog.splice(0)) diag('network', entry);
 	});
 
 	// ---------------------------------------------------------------------------------------------
@@ -194,7 +289,7 @@
 	function requestOrgId(args) {
 		try {
 			const input = args[0];
-			const headers = new Headers(args[1]?.headers || (input instanceof Request ? input.headers : undefined));
+			const headers = new Headers(args[1]?.headers || input?.headers);
 			return headers.get('x-organization-uuid');
 		} catch (e) {
 			return null;
@@ -362,7 +457,7 @@
 						usageOnly: true,
 						isRetry: false,
 						messageLimit,
-						assistantText: '',
+						rawAssistantTokens: null,
 						sawNonTextBlock: false,
 						assistantUuid: null,
 						parentUuid: null,
@@ -415,7 +510,7 @@
 			// flag is what stops sse_bridge counting an empty assistantText as a real 0-token reply
 			// and charging the prompt to the conversation's length.
 			rejected: true,
-			assistantText: '',
+			rawAssistantTokens: null,
 			sawNonTextBlock: false,
 			assistantUuid: null,
 			parentUuid: null,
@@ -538,12 +633,12 @@
 			isRetry,
 			messageLimit,
 			replyCompleted,
-			assistantText,
+			rawAssistantTokens: window.GPTTokenizer_o200k_base?.countTokens(assistantText.slice(0, 400000)) ?? null,
 			// Anything the local count can't model faithfully makes the result an estimate.
-			sawNonTextBlock: sawNonTextBlock || overflowed,
+			sawNonTextBlock: sawNonTextBlock || overflowed || assistantText.length > 400000,
 			assistantUuid,
 			parentUuid,
 			model
 		};
 	}
-})();
+});

@@ -3,6 +3,12 @@
 // Bridges Claude Desktop's main process (alarms, window focus) and the fetch monkeypatch to the background.
 async function initElectronReceiver() {
 	console.log('Electron receiver initializing...');
+	const announceTrace = () => console.log(localStorage.getItem('claude_usage_sse_off') === '1'
+		? 'CCU_NETWORK_OFF' : 'CCU_NETWORK_READY');
+	announceTrace();
+	window.addEventListener('storage', event => {
+		if (event.key === 'claude_usage_sse_off') announceTrace();
+	});
 
 	// Keep the idle injection as a fallback if Desktop did not run the earlier loader.
 	const watcher = 'injections/sse-watcher.js';
@@ -31,6 +37,10 @@ async function initElectronReceiver() {
 			type: 'electron-alarm',
 			name: event.detail.name
 		});
+	});
+
+	window.addEventListener('online', () => {
+		browser.runtime.sendMessage({ type: 'usageOnline' }).catch(() => {});
 	});
 
 	// Tab activity events from Node

@@ -6,8 +6,7 @@
  *      shared/localization.js (ESM) and generated content-components/localization.js
  *      across all 10 supported locales.
  *   2. availableLimitKeys() — exercised via the REAL UsageUI method (not a re-implementation).
- *      Test shapes are modeled on tests/fixtures/usage-response.json, which is a real /usage
- *      response captured immediately after sending a first message on a fresh Pro session.
+ *      Test shapes are modeled on tests/fixtures/usage-response.json, a synthetic Pro /usage response.
  *   3. Post-stream refetch throttle: background.js defines POST_STREAM_COOLDOWN_MS, and
  *      schedulePostStreamRefresh() runs, defers or coalesces the refetch against it.
  *   4. settings_card.js: RefreshUsage() sends 'refreshUsageData', disables button, shows states.
@@ -247,8 +246,7 @@ console.log('\n=== 1b. translate() never returns raw keys ===');
 
 // ─── 2. availableLimitKeys() — real UsageUI method ──────────────────────────
 //
-// The fixture tests/fixtures/usage-response.json is a real /usage API response captured
-// immediately after sending a first message on a fresh Pro session (session: 38%, weekly: 12%).
+// The fixture tests/fixtures/usage-response.json models a Pro /usage response with synthetic readings.
 // UsageData instances here are built with UsageData.fromAPIResponse() from that shape.
 
 console.log('\n=== 2. availableLimitKeys() via real UsageUI ===');
@@ -272,7 +270,7 @@ console.log('\n=== 2. availableLimitKeys() via real UsageUI ===');
 	assert(cold.includes('extraUsage'),  "Cold start: 'extraUsage' always present");
 	assert(cold.length === 3,            'Cold start: exactly 3 keys (session, weekly, extraUsage)');
 
-	// 2b: real fixture — Pro session with session+weekly active
+	// 2b: synthetic fixture — Pro session with session+weekly active
 	// The fixture uses the new `limits` array format; use fromAPIResponse to parse it.
 	const proData = UsageData.fromAPIResponse(fixture, 'claude_pro', null);
 	const proKeys = run(proData);
@@ -678,7 +676,7 @@ console.log('\n=== 5. refreshUsage() helper execution test (background.js) ===')
 
 	if (fnMatch) {
 		const calls = [];
-		let lastFetchRecorded = null;
+
 
 		const api = {
 			getUsageData: async () => {
@@ -693,23 +691,15 @@ console.log('\n=== 5. refreshUsage() helper execution test (background.js) ===')
 		const updateAllTabsWithUsage     = async (...args) => { calls.push('updateAllTabsWithUsage'); };
 		const Log = async () => {};
 
-		// lastUsageFetchMs is module-level; we simulate it
-		let lastUsageFetchMs = 0;
-		const body = fnMatch[1]
-			// Replace 'lastUsageFetchMs = Date.now()' with our local var
-			.replace('lastUsageFetchMs = Date.now()', 'lastUsageFetchMs = Date.now(); lastFetchRecorded = lastUsageFetchMs');
-
-		// eslint-disable-next-line no-new-func
-		const refreshUsage = new Function(
-			'api', 'orgId', 'lastUsageFetchMs', 'lastFetchRecorded',
-			'scheduleResetNotifications', 'updateAllTabsWithUsage', 'Log',
-			'"use strict"; return (async function(){ ' + body + ' })();'
-		);
-
-		const before = Date.now();
-		await refreshUsage(api, orgId, lastUsageFetchMs, lastFetchRecorded,
-			scheduleResetNotifications, updateAllTabsWithUsage, Log);
-		const after = Date.now();
+		const refreshUsage = new Function('api', 'orgId', 'scheduleResetNotifications', 'updateAllTabsWithUsage',
+			`"use strict"; let lastUsageFetchMs = 17, lastUsageAttemptFailed = false;
+			return (async () => { await (async () => { ${fnMatch[1]} })();
+				return { lastUsageFetchMs, lastUsageAttemptFailed }; })();`);
+		const run = api => refreshUsage(api, orgId, scheduleResetNotifications, updateAllTabsWithUsage);
+		const success = await run(api);
+		assert(success.lastUsageFetchMs > 17 && !success.lastUsageAttemptFailed, 'a successful refresh starts the idle cooldown');
+		const failure = await run({ getUsageData: async () => ({ fetchSuccess: false }) });
+		assert(failure.lastUsageFetchMs === 17 && failure.lastUsageAttemptFailed, 'a failed refresh preserves the last success time');
 
 		assert(calls.includes('getUsageData'),
 			'refreshUsage() calls api.getUsageData()');
@@ -725,6 +715,29 @@ console.log('\n=== 5. refreshUsage() helper execution test (background.js) ===')
 		assert(calls.indexOf('updateAllTabsWithUsage') > calls.indexOf('getUsageData'),
 			'updateAllTabsWithUsage() called after getUsageData()');
 	}
+}
+
+// Exercise the actual transport with a fake timer so the full backoff takes no wall time.
+{
+	const source = fs.readFileSync(path.join(rootDir, 'bg-components/container-strategy.js'), 'utf8')
+		.replace(/^import .*$/gm, '').replace('export { getStrategy };', 'return getStrategy();');
+	const delays = [];
+	let attempts = 0;
+	let httpStatus = 0;
+	const transport = new Function('fetch', 'setTimeout', 'sendTabMessage', 'RawLog', source)(
+		async () => {
+			attempts++;
+			if (httpStatus) return new Response(null, { status: httpStatus });
+			throw new TypeError('Failed to fetch');
+		},
+		(done, ms) => { delays.push(ms); done(); },
+		async () => ({ status: 200, data: { limits: [] } }), async () => {});
+	const url = 'https://claude.ai/api/organizations/org/usage';
+	const response = await transport.fetch(url, {}, 1);
+	assert(attempts === 4 && delays.join(',') === '1000,3000,8000', 'network failures retry after 1, 3 and 8 seconds');
+	assert((await response.json()).limits.length === 0, 'usage can recover through the originating tab');
+	httpStatus = 403;
+	assert((await transport.fetch(url, {}, 1)).status === 403 && attempts === 5, 'HTTP 403 returns immediately');
 }
 
 // ─── 6. CSS presence ────────────────────────────────────────────────────────
@@ -957,11 +970,12 @@ console.log('\n=== 10. runUsageHeartbeat() idle refresh ===');
 	const fnMatch = bgSrc.match(/async function runUsageHeartbeat\(reason\) \{([\s\S]*?)\n\}/);
 	assert(!!fnMatch, 'background.js defines runUsageHeartbeat()');
 	if (fnMatch) {
-		const env = { now: 0, lastUsageFetchMs: 0, heartbeatInFlight: false, refreshed: [], tabs: [{ id: 1 }] };
+		const env = { now: 0, lastUsageAttemptFailed: false, lastUsageFetchMs: 0, heartbeatInFlight: false, refreshed: [], tabs: [{ id: 1 }] };
 		const body = fnMatch[1]
 			.replace(/Date\.now\(\)/g, 'env.now')
 			.replace(/lastUsageFetchMs/g, 'env.lastUsageFetchMs')
-			.replace(/heartbeatInFlight/g, 'env.heartbeatInFlight');
+			.replace(/heartbeatInFlight/g, 'env.heartbeatInFlight')
+			.replace(/lastUsageAttemptFailed/g, 'env.lastUsageAttemptFailed');
 		// eslint-disable-next-line no-new-func
 		const beat = new Function('env', 'HEARTBEAT_MIN_GAP_MS', 'browser', 'requestActiveOrgId',
 			'refreshUsage', 'getStrategy', 'Log', 'reason',
@@ -969,7 +983,7 @@ console.log('\n=== 10. runUsageHeartbeat() idle refresh ===');
 		const run = () => beat(env, gap,
 			{ tabs: { query: async () => env.tabs } },
 			async () => 'org-1',
-			async (api, orgId) => { env.refreshed.push(orgId); env.lastUsageFetchMs = env.now; },
+			async (api, orgId) => { env.refreshed.push(orgId); env.lastUsageFetchMs = env.now; return { fetchSuccess: true }; },
 			() => ({ apiForTab: () => ({}) }),
 			async () => {}, 'test');
 
@@ -1512,6 +1526,17 @@ console.log('\n=== 22. Usage fetches fail loudly and fall back safely ===');
 		const failure = await api.getUsageData();
 		assert(failure.subscriptionTier === 'unknown' && failure.loadError === true,
 			'a failed /usage reports the error and does not claim the free plan');
+	}
+
+	{
+		const api = new apiModule.ClaudeAPI('offline-test', async () => {});
+		api.getSubscriptionTier = async () => 'claude_pro';
+		api.getUsageLimits = async () => ({ five_hour: { utilization: 34, resets_at: new Date(Date.now() + 60000).toISOString() } });
+		const good = await api.getUsageData();
+		api.getUsageLimits = async () => { throw new TypeError('Failed to fetch'); };
+		const offline = await api.getUsageData();
+		assert(offline.loadError && !offline.fetchSuccess && offline.limits.session?.percentage === 34
+			&& good.readingAt && offline.readingAt === good.readingAt, 'offline usage preserves the last paid reading and its original time');
 	}
 
 	// A5: the stream snapshot stands in on any tier, and expired windows are dropped.
