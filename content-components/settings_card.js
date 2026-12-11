@@ -67,7 +67,7 @@ class SettingsCard {
 		}
 		this._onEsc = (e) => { if (e.key === 'Escape') this.close(); };
 		this._onClickOutside = (e) => {
-			if (this.elements && !this.elements.card.contains(e.target)) this.close();
+			if (this.elements && !e.composedPath().includes(this.elements.card)) this.close();
 		};
 
 		document.addEventListener('ut:toggleSettings', (e) => {
@@ -85,7 +85,14 @@ class SettingsCard {
 
 		if (!this.elements) {
 			this.elements = this.createElement();
-			document.body.appendChild(this.elements.card);
+			this.host = document.createElement('div');
+			this.host.className = 'ut-sheet-host';
+			const root = this.host.attachShadow({ mode: 'open' });
+			const css = document.createElement('link');
+			css.rel = 'stylesheet';
+			css.href = browser.runtime.getURL('tracker-styles.css');
+			root.append(css, this.elements.card);
+			document.body.appendChild(this.host);
 		}
 
 		this.syncTheme();
@@ -107,9 +114,12 @@ class SettingsCard {
 		this.onWindowResize = fitToWindow;
 
 		// Load current values
+		this.elements.selectTab(0);
+		this.elements.closeBtn.focus();
 		await this.loadCurrentState();
 
 		setTimeout(() => {
+			if (!this.isOpen) return;
 			document.addEventListener('keydown', this._onEsc);
 			document.addEventListener('mousedown', this._onClickOutside);
 		}, 50);
@@ -134,7 +144,7 @@ class SettingsCard {
 		const wasOpen = this.isOpen;
 		this.close();
 		if (this.elements) {
-			this.elements.card.remove();
+			this.host.remove();
 			this.elements = null;
 		}
 		if (wasOpen) await this.open();
@@ -218,36 +228,74 @@ class SettingsCard {
 		card.setAttribute('aria-label', localize('settings.title'));
 
 		const header = this.el('div', 'ut-settings-header');
-		const title = this.el('h3', 'ut-settings-title text-text-100', localize('settings.title'));
+		const title = this.el('h3', 'ut-settings-title text-text-100', 'Usage Counter');
 		const version = this.el('span', 'ut-settings-version text-text-500');
 		const closeBtn = this.el('button', 'ut-button ut-settings-close text-text-400');
 		closeBtn.type = 'button';
 		closeBtn.setAttribute('aria-label', localize('settings.close'));
 		closeBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 		closeBtn.addEventListener('click', () => this.close());
-		header.appendChild(title);
-		header.appendChild(version);
+		const heading = this.el('div', 'ut-sheet-heading');
+		heading.append(title, version);
+		header.appendChild(heading);
 		header.appendChild(closeBtn);
 		card.appendChild(header);
 
 		const body = this.el('div', 'ut-settings-body');
-		card.appendChild(body);
 
 		const usage = this.createUsageSection();
 		const notifications = this.createNotificationsSection();
 		const updates = this.createUpdatesSection();
 		const more = this.createMoreSection();
-		for (const section of [usage, notifications, updates, more]) {
-			body.appendChild(section.container);
+		const tabs = this.el('div', 'ut-sheet-tabs');
+		const tabsLabels = [localize('sheet.general'), localize('sheet.alerts'), localize('sheet.advanced')];
+		const panels = tabsLabels.map(() => this.el('div', 'ut-sheet-panel'));
+		const buttons = panels.map((_, i) => {
+			const button = this.createButton(tabsLabels[i], 'tab', () => selectTab(i));
+			tabs.appendChild(button);
+			return button;
+		});
+		const selectTab = index => panels.forEach((panel, i) => {
+			panel.hidden = index !== i;
+			buttons[i].setAttribute('aria-pressed', String(index === i));
+		});
+		selectTab(0);
+		card.append(tabs, body);
+		body.append(...panels);
+		const placements = this.el('div', 'ut-sheet-placements');
+		const placementButtons = {};
+		const selectPlacement = choice => Object.entries(placementButtons).forEach(([key, button]) =>
+			button.setAttribute('aria-pressed', String(key === choice)));
+		for (const [key, label] of Object.entries({ header: localize('sheet.header'), sidebar: localize('sheet.sidebar'), composer: localize('sheet.composer') })) {
+			const button = this.createButton(label, 'placement', async () => {
+				await browser.storage.local.set({ usagePlacement: key });
+				selectPlacement(key);
+			});
+			placementButtons[key] = button;
+			placements.appendChild(button);
 		}
-
-		return { card, headerVersion: version, ...usage, ...notifications, ...updates, ...more };
+		const peak = this.createSwitch(localize('sheet.peak'), value => browser.storage.local.set({ showPeakBadge: value }));
+		const extras = this.el('div', 'ut-settings-group');
+		extras.append(peak.row, more.languageRow, more.languageReloadRow);
+		panels[0].append(this.el('h4', 'ut-sheet-label', localize('sheet.placement')), placements,
+			this.el('h4', 'ut-sheet-label', localize('sheet.meters')), usage.checkboxList,
+			this.el('h4', 'ut-sheet-label', localize('sheet.extras')), extras);
+		panels[1].append(notifications.container);
+		panels[2].append(usage.refreshGroup, updates.container, more.container);
+		const footer = this.el('div', 'ut-sheet-footer');
+		footer.append(this.createButton(localize('settings.update_check_now'), 'secondary', () => {
+			selectTab(2);
+			this.checkForUpdatesNow();
+		}), this.createButton(localize('sheet.done'), 'done', () => this.close()));
+		card.appendChild(footer);
+		return { card, headerVersion: version, closeBtn, selectTab, selectPlacement, peak: peak.input,
+			...usage, ...notifications, ...updates, ...more };
 	}
 
 	// ── 1. Usage & Refresh ───────────────────────────────────────────────────
 
 	createUsageSection() {
-		const { container, group } = this.createSection('settings.section_usage');
+		const refreshGroup = this.el('div', 'ut-settings-group');
 
 		const refreshRow = this.createRow('ut-settings-row-split');
 		const refreshLabel = this.el('span', 'ut-settings-row-label text-text-100', localize('settings.refresh_label'));
@@ -258,18 +306,10 @@ class SettingsCard {
 		refreshBtn.title = localize('settings.refresh_hint');
 		refreshBtn.addEventListener('click', () => this.refreshUsage());
 		refreshRow.appendChild(refreshBtn);
-		group.appendChild(refreshRow);
-
 		const refreshStatus = this.createStatusLine('ut-settings-refresh-status');
-		group.appendChild(refreshStatus);
-
-		const barsRow = this.createRow('ut-settings-row-stack');
-		barsRow.appendChild(this.el('span', 'ut-settings-hint text-text-400', localize('settings.display_label')));
 		const checkboxList = this.el('div', 'ut-settings-checkbox-list');
-		barsRow.appendChild(checkboxList);
-		group.appendChild(barsRow);
-
-		return { container, checkboxList, refreshBtn, refreshStatus };
+		refreshGroup.append(refreshRow, refreshStatus);
+		return { checkboxList, refreshBtn, refreshStatus, refreshGroup };
 	}
 
 	async refreshUsage() {
@@ -311,7 +351,7 @@ class SettingsCard {
 
 	async rebuildDisplayToggles() {
 		const checkboxList = this.elements.checkboxList;
-		checkboxList.innerHTML = '';
+		checkboxList.textContent = '';
 
 		// Get the available limit keys from the usage UI
 		// The usageUI instance exposes availableLimitKeys()
@@ -328,20 +368,10 @@ class SettingsCard {
 		};
 
 		for (const key of limitKeys) {
-			const row = this.el('label', 'ut-settings-checkbox-row text-text-200 text-xs');
-
-			const checkbox = document.createElement('input');
-			checkbox.type = 'checkbox';
-			checkbox.className = 'ut-settings-checkbox';
-			checkbox.checked = isSidebarItemVisible(prefs, key);
-			checkbox.addEventListener('change', () => {
-				setSidebarDisplayPref(key, checkbox.checked);
-			});
-
-			row.appendChild(checkbox);
-			// The sidebar labels end in a colon ("Session (5h):"); a checkbox label shouldn't.
-			const label = labelKeys[key] ? localize(labelKeys[key]) : key;
-			row.appendChild(this.el('span', '', label.replace(/\s*[:：]\s*$/, '')));
+			const label = (labelKeys[key] ? localize(labelKeys[key]) : key).replace(/\s*[:：]\s*$/, '');
+			const { row, input } = this.createSwitch(label, value => setSidebarDisplayPref(key, value));
+			input.checked = isSidebarItemVisible(prefs, key);
+			row.setAttribute('data-meter', key);
 			checkboxList.appendChild(row);
 		}
 	}
@@ -427,8 +457,8 @@ class SettingsCard {
 
 	renderUpdateStatus(currentVersion, status) {
 		const { updateInfo, updateCallout, headerVersion } = this.elements;
-		updateInfo.innerHTML = '';
-		updateCallout.innerHTML = '';
+		updateInfo.textContent = '';
+		updateCallout.textContent = '';
 		updateCallout.style.display = 'none';
 		this.updateAction = null;
 		this.lastStatus = status;
@@ -448,6 +478,7 @@ class SettingsCard {
 			stateText = localize('settings.update_up_to_date');
 			stateColor = SUCCESS_GREEN;
 		}
+		if (currentVersion && stateText) headerVersion.textContent += ' · ' + stateText;
 		const stateLine = this.el('div', 'ut-settings-row-label text-text-300', stateText || localize('settings.update_never'));
 		if (stateColor) stateLine.style.color = stateColor;
 		stateLine.title = status?.checkedAt
@@ -655,7 +686,7 @@ class SettingsCard {
 		const debug = this.createDebugRows();
 		group.appendChild(debug.row);
 
-		return { container, languageSelect, languageReloadRow, ...debug.elements };
+		return { container, languageSelect, languageRow: row, languageReloadRow, ...debug.elements };
 	}
 
 	async saveLanguage() {
@@ -684,6 +715,12 @@ class SettingsCard {
 		head.appendChild(debugToggleBtn);
 		head.appendChild(debugCopyBtn);
 		row.appendChild(head);
+		row.appendChild(this.createButton('Toggle network diagnostics', 'secondary', async () => {
+			const enabled = localStorage.getItem('claude_usage_debug_net') !== '1';
+			localStorage.setItem('claude_usage_debug_net', enabled ? '1' : '0');
+			await browser.storage.local.set({ debug_mode_until: enabled ? Date.now() + 86400000 : 0 });
+			location.reload();
+		}));
 		row.appendChild(this.createButton('Copy network diagnostics', 'secondary', async () => {
 			try {
 				await navigator.clipboard.writeText(networkDiagnosticsText());
@@ -707,7 +744,7 @@ class SettingsCard {
 
 	async readDebugLogText(limit) {
 		const result = await browser.storage.local.get('debug_logs');
-		const logs = Array.isArray(result.debug_logs) ? result.debug_logs : [];
+		const logs = Array.isArray(result.debug_logs) ? result.debug_logs.filter(entry => entry.safeFormat === 1) : [];
 		return logs.slice(limit ? -limit : 0)
 			.map(entry => `${entry.timestamp} [${entry.level || 'debug'}] ${entry.sender}: ${entry.message}`)
 			.join('\n');
@@ -778,6 +815,9 @@ class SettingsCard {
 	// ── State ────────────────────────────────────────────────────────────────
 
 	async loadCurrentState() {
+		const prefs = await browser.storage.local.get(['usagePlacement', 'showPeakBadge']);
+		this.elements.selectPlacement(prefs.usagePlacement || 'sidebar');
+		this.elements.peak.checked = prefs.showPeakBadge !== false;
 		try {
 			const [enabled, threshold] = await Promise.all([
 				sendBackgroundMessage({ type: 'getResetNotifEnabled' }),

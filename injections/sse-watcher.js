@@ -108,6 +108,8 @@
 
 	// The page world can't write the extension's debug log, so lifecycle facts go to sse_bridge.js,
 	// which logs them. Status and content type only - nothing from the request or reply.
+	// Older Electron builds can inject this watcher before its shared helper loads.
+	const safeDiagnostic = value => typeof redact === 'function' ? redact(value) : '[redacted]';
 	const diag = (stage, detail = {}) => {
 		try {
 			window.postMessage({ type: 'claudeUsageTrackerDiag', stage, ...detail }, window.location.origin);
@@ -125,7 +127,7 @@
 	let bridgeReady = false;
 	function trace(transport, method, input, contentType = '') {
 		try {
-			if (localStorage.getItem('claude_usage_sse_off') === '1') return;
+			if (!debugNet || localStorage.getItem('claude_usage_sse_off') === '1') return;
 			const url = new URL(input?.url ?? input, window.location.href || window.location.origin);
 			if (url.hostname && url.hostname !== 'claude.ai') return;
 			const path = /^(https?|wss?):$/.test(url.protocol) ? url.pathname : '';
@@ -138,7 +140,8 @@
 				seenPaths.add(path);
 			}
 			const target = url.origin + path;
-			const entry = { transport, context, method, path, contentType: contentType.split(';')[0], at: Date.now(),
+			const entry = { transport, context, method: safeDiagnostic(method), path: safeDiagnostic(path),
+				contentType: safeDiagnostic(contentType.split(';')[0]), at: Date.now(),
 				completion: COMPLETION_RE.test(target) || /[/.]ConversationService\/PerformAction$/.test(path),
 				timeline: TIMELINE_RE.test(target) };
 			if (bridgeReady) diag('network', entry);
@@ -216,7 +219,7 @@
 			return response;
 		}
 		if (!match && !isTimeline) return response;
-		diag(isTimeline ? 'timeline' : 'completion', { status: response.status, contentType: response.headers.get('content-type') || '' });
+		diag(isTimeline ? 'timeline' : 'completion', { status: response.status, contentType: safeDiagnostic((response.headers.get('content-type') || '').split(';')[0]) });
 
 		// Kill-switch, mirroring Claude-Toolbox's convention: teeing the completion body can make
 		// the renderer receive data in bursts, so leave a way to A/B it without a rebuild.
@@ -254,7 +257,7 @@
 		state: installedState });
 	announce();
 	window.addEventListener('message', (event) => {
-		if (event.source !== window || event.data?.type !== 'claudeUsageTrackerPing') return;
+		if (event.source !== window || event.origin !== window.location.origin || event.data?.type !== 'claudeUsageTrackerPing') return;
 		bridgeReady = true;
 		announce();
 		if (debugNet) diag('context', { source, context, installedState, frames: window.frames.length,

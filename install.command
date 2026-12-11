@@ -12,7 +12,8 @@
 
 set -e
 
-GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/archive/refs/heads/main.zip"
+GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.0/ccu-installer.zip"
+EXPECTED_SHA256="cdb266018df57a04305592d4164a99efe27c083c72124e0212a868eae6d4ab4c"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
 log()  { echo -e "${GREEN}✅  $1${NC}"; }
@@ -63,10 +64,15 @@ TMP_DOWNLOAD="$(mktemp -d "${TMPDIR:-/tmp}/ccu-dl.XXXXXX")" || fail "Could not c
 trap 'rm -rf -- "$TMP_DOWNLOAD"' EXIT
 ZIP_PATH="$TMP_DOWNLOAD/repo.zip"
 
-curl -fsSL "$GITHUB_ZIP" -o "$ZIP_PATH" || fail "Failed to download extension files from GitHub ($GITHUB_ZIP)."
+curl --proto "=https" --proto-redir "=https" -fsSL "$GITHUB_ZIP" -o "$ZIP_PATH" || fail "Failed to download extension files from GitHub ($GITHUB_ZIP)."
+actual_hash=$(shasum -a 256 < "$ZIP_PATH") || fail "Could not compute installer SHA-256."
+if [ "${actual_hash%% *}" != "$EXPECTED_SHA256" ]; then
+  rm -f -- "$ZIP_PATH"
+  fail "Installer SHA-256 mismatch. Download discarded."
+fi
 unzip -q "$ZIP_PATH" -d "$TMP_DOWNLOAD" || fail "Failed to unpack extension archive."
 
-EXT_DIR="$TMP_DOWNLOAD/claude-count-usage-main"
+EXT_DIR="$TMP_DOWNLOAD/payload"
 if [ ! -f "$EXT_DIR/manifest_electron.json" ] || [ ! -f "$EXT_DIR/desktop-injector.js" ] || [ ! -f "$EXT_DIR/wrapper-runtime.js" ] || [ ! -f "$EXT_DIR/ccu-update.js" ]; then
   fail "Archive did not contain expected extension files."
 fi

@@ -15,7 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { app, session, Notification, webContents } = require('electron');
+const { app, session, dialog, Notification, webContents } = require('electron');
 const updater = require('./ccu-update.js');
 
 require('events').EventEmitter.defaultMaxListeners = 100;
@@ -26,6 +26,8 @@ const USER_EXTENSION_DIR = updater.extensionDir(ROOT);
 const PREVIOUS_EXTENSION_DIR = path.join(ROOT, 'extension.old');
 const STARTUP_STATE = updater.readState(ROOT);
 const BUNDLED_EXTENSION_DIR = path.join(process.resourcesPath || '', 'injected-extension');
+
+const redact = require(path.join(firstExistingDir([USER_EXTENSION_DIR, PREVIOUS_EXTENSION_DIR, BUNDLED_EXTENSION_DIR, __dirname]), 'lib/redact.js'));
 
 // ── Startup timing log ──────────────────────────────────────
 const startupT0 = (typeof process.getCreationTime === 'function' && process.getCreationTime()) || (Date.now() - Math.round(process.uptime() * 1000));
@@ -39,7 +41,7 @@ function appendStartupLine(line) {
 
 function startupLog(event, detail) {
   if (Date.now() - startupT0 > STARTUP_WATCH_MS && !/gone|unresponsive|fail/.test(event)) return;
-  const line = '+' + (Date.now() - startupT0) + 'ms ' + event + (detail ? ' ' + detail : '');
+  const line = '+' + (Date.now() - startupT0) + 'ms ' + event + (detail ? ' ' + redact(detail) : '');
   if (startupLogPath) appendStartupLine(line); else startupBuffer.push(line);
 }
 
@@ -52,7 +54,7 @@ app.whenReady().then(() => {
     startupLogPath = path.join(dir, 'ccu-startup.log');
     try { if (fs.statSync(startupLogPath).size > 256 * 1024) fs.renameSync(startupLogPath, startupLogPath + '.old'); } catch {}
     appendStartupLine('==== ' + new Date(startupT0).toISOString() + ' Claude ' + app.getVersion() + ' ' + process.platform + '/' + process.arch +
-      ' windowsStore=' + !!process.windowsStore + ' exe=' + process.execPath);
+      ' windowsStore=' + !!process.windowsStore);
     startupBuffer.splice(0).forEach(appendStartupLine);
   } catch {}
   startupLog('app ready');
@@ -80,6 +82,10 @@ function firstExistingDir(dirs) {
 const extensionsBySession = new WeakMap();
 
 // Electron supplies frame attribution for some requests. A missing frame is ambiguous.
+function serializeForScript(value) {
+  return JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
 function shapeNetworkEvent(details, stage) {
   const url = new URL(details.url);
   const headers = details.responseHeaders || {};
@@ -112,7 +118,7 @@ function flushNetworkView(wc, view) {
     if (wc.isDestroyed() || !isClaudeUrl(wc.getURL()) || networkViews.get(wc) !== view) return;
     const batch = { events: view.pending.splice(0), firstApi: view.firstApi };
     wc.executeJavaScript("if (location.origin === 'https://claude.ai') window.postMessage(" +
-      JSON.stringify({ type: 'ccuMainNetwork', ...batch }) + ", location.origin)").catch(() => {});
+      serializeForScript({ type: 'ccuMainNetwork', ...batch }) + ", location.origin)").catch(() => {});
   }, 25);
 }
 
@@ -134,7 +140,12 @@ function registerNetworkTrace(sess) {
     const view = networkView(wc);
     if (view.disabled) return;
     if (stage === 'before' && view.firstApi === null && /\/(?:api|[^/]*rpc)\//i.test(event.path)) view.firstApi = event.at;
-    view.pending.push(event);
+    if (!view.detailed) {
+      if (stage !== 'completed' || event.method !== 'POST' || !(event.status >= 200 && event.status < 300)) return;
+      view.pending.push({ at: event.at, stage, method: 'POST', status: event.status, path: '' });
+    } else {
+      view.pending.push(Object.fromEntries(Object.entries(event).map(([key, value]) => [key, redact(value)])));
+    }
     if (view.pending.length > 200) view.pending.shift();
     flushNetworkView(wc, view);
   }
@@ -192,7 +203,7 @@ async function loadIntoSession(sess) {
       updater.writeState(ROOT, { pendingRestart: false, runningVersion });
       return;
     } catch (error) {
-      console.error('[CCU] Failed to load tracker from', dir, error);
+      console.error('[CCU] Failed to load tracker', redact(error));
       startupLog('extension load failed', String(error?.message || error));
     }
   }
@@ -212,7 +223,7 @@ async function loadExtensionEverywhere() {
   };
   for (const wc of webContents.getAllWebContents()) followClaude(wc);
   app.on('web-contents-created', (_event, wc) => followClaude(wc));
-  console.log('[CCU] Tracker loaded from', USER_EXTENSION_DIR);
+  console.log('[CCU] Tracker loaded');
 }
 
 // ── Polyfill bridge (alarms, notifications, tabs, updates) ──
@@ -224,7 +235,7 @@ const alarms = new Map();
 function fireAlarm(name) {
   if (claudeWebContents) {
     claudeWebContents.executeJavaScript(
-      "window.dispatchEvent(new CustomEvent('electronAlarmFired', { detail: { name: " + JSON.stringify(name) + " } }));"
+      "window.dispatchEvent(new CustomEvent('electronAlarmFired', { detail: { name: " + serializeForScript(name) + " } }));"
     ).catch(() => {});
   }
 }
@@ -232,7 +243,7 @@ function fireAlarm(name) {
 function emitUpdateState(state, target = claudeWebContents) {
   if (!target || target.isDestroyed?.()) return;
   target.executeJavaScript(
-    "window.dispatchEvent(new CustomEvent('ccuUpdateState', { detail: " + JSON.stringify(state) + " }));"
+    "window.dispatchEvent(new CustomEvent('ccuUpdateState', { detail: " + serializeForScript(state) + " }));"
   ).catch(() => {});
 }
 
@@ -271,6 +282,12 @@ async function handleUpdateRequest(payload, target) {
     if (!status.extension) throw new Error(status.packageError);
     const { url, sha256, size } = status.extension;
 
+    const consent = await dialog.showMessageBox({
+      type: 'question', message: `Claude Count Usage ${status.latestVersion} is available. Install now?`,
+      buttons: ['Cancel', 'Install now'], defaultId: 0, cancelId: 0
+    });
+    if (consent.response !== 1) throw new Error('Update cancelled');
+
     fs.mkdirSync(updater.tempDir(ROOT), { recursive: true });
     staging = fs.mkdtempSync(path.join(updater.tempDir(ROOT), 'download-'));
     const zipPath = path.join(staging, 'update.zip');
@@ -281,6 +298,10 @@ async function handleUpdateRequest(payload, target) {
       onProgress: ({ percent }) => emit({ phase: 'downloading', percent: percent ?? 0 })
     });
 
+    await updater.downloadToFile(status.extension.signatureUrl, zipPath + '.sig', {
+      expectedSize: 64,
+      allowedHosts: ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']
+    });
     await updater.applyUpdateZip({ zipPath, sha256, root: ROOT, version: status.latestVersion, onProgress: emit });
     try { fs.rmSync(staging, { recursive: true, force: true }); staging = null; } catch {}
     for (let secondsLeft = 3; secondsLeft > 0; secondsLeft--) {
@@ -291,7 +312,7 @@ async function handleUpdateRequest(payload, target) {
     app.relaunch();
     app.exit(0);
   } catch (error) {
-    console.error('[CCU] Update failed:', error);
+    console.error('[CCU] Update failed:', redact(error));
     emit({ phase: 'error', message: error?.message || String(error) });
   } finally {
     if (staging) {
@@ -380,9 +401,10 @@ app.on('browser-window-created', (event, win) => {
 app.on('web-contents-created', (_event, contents) => {
   contents.on('console-message', (details, level, message) => {
     const text = details.message || (typeof message === 'string' ? message : '');
-    if ((text === 'CCU_NETWORK_READY' || text === 'CCU_NETWORK_OFF') && isClaudeUrl(contents.getURL()) &&
+    if ((text === 'CCU_NETWORK_DETAIL' || text === 'CCU_NETWORK_READY' || text === 'CCU_NETWORK_OFF') && isClaudeUrl(contents.getURL()) &&
         (!details.frame || details.frame === contents.mainFrame)) {
       const view = networkView(contents);
+      view.detailed = text === 'CCU_NETWORK_DETAIL';
       view.disabled = text === 'CCU_NETWORK_OFF';
       view.ready = !view.disabled;
       if (view.disabled) {
@@ -392,9 +414,7 @@ app.on('web-contents-created', (_event, contents) => {
       flushNetworkView(contents, view);
       return;
     }
-    if (text.startsWith('[CCU]') || text.startsWith('[UsageTracker]')) {
-      console.log('[Renderer]', text);
-    }
+
     if (!text.startsWith('CUT_UPDATE:') || !isClaudeUrl(contents.getURL())) return;
     if (details.frame && details.frame !== contents.mainFrame) return;
     try {

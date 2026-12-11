@@ -94,3 +94,9 @@ investigation.cany/
 capture/
 v1.8.1-verification.txt
 *.cany/
+
+# Local verification and release launchers
+checks/
+__MACOSX/
+/Install.exe
+/Uninstall.exe

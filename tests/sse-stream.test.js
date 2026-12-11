@@ -45,7 +45,7 @@ const pageDiagnostics = {
 	injections: {}, watcherInstalledAt: null, watcherWrappedNativeFetch: null,
 	watcherCompletions: [], streamsReceived: 0, streamsWithUsage: 0, browserCompletions: []
 };
-const context = vm.createContext({
+const context = vm.createContext({ redact: require('../lib/redact.js'),
 	window: fakeWindow,
 	PerformanceObserver: FakePerformanceObserver,
 	pageDiagnostics,
@@ -76,6 +76,13 @@ console.log('\nsse_bridge: page message -> UI listeners and background');
 
 const uiUpdates = [];
 context.onSsePartialUsage((update) => uiUpdates.push(update));
+for (const invalid of [
+	{ origin: 'https://example.invalid', source: fakeWindow, data: { type: 'claudeUsageTrackerStream' } },
+	{ origin: fakeWindow.location.origin, source: fakeWindow, data: { type: 'other' } },
+	{ origin: fakeWindow.location.origin, source: {}, data: { type: 'claudeUsageTrackerStream' } },
+	{ origin: fakeWindow.location.origin, source: fakeWindow, data: { type: 'claudeUsageTrackerStream', rawAssistantTokens: '9' } }
+]) windowListeners[0](invalid);
+assert(!pageDiagnostics.streamsReceived && !backgroundMessages.length && !uiUpdates.length, 'invalid origin, source, type and token counts are ignored');
 assert(windowListeners.length === 1, 'sse_bridge listens for the watcher\'s postMessage');
 
 windowListeners[0]({
@@ -138,10 +145,10 @@ assert(pageDiagnostics.browserCompletions.join('; ') === 'fetch 200; xmlhttprequ
 		onCompleted: (_, fn) => { hooks.completed = fn; }
 	} };
 	const wc = { session: sess, getURL: () => 'https://claude.ai/chat/c', isDestroyed: () => false };
-	const native = vm.createContext({ URL, sess, wc, setTimeout, webContents: { getAllWebContents: () => [wc] },
+	const native = vm.createContext({ redact: require("../lib/redact.js"), URL, sess, wc, setTimeout, webContents: { getAllWebContents: () => [wc] },
 		isClaudeUrl: url => url.startsWith('https://claude.ai/') });
-	vm.runInContext(runtime.slice(runtime.indexOf('function shapeNetworkEvent'), runtime.indexOf('// Register before navigation')) +
-		'\nregisterNetworkTrace(sess)', native);
+	vm.runInContext(runtime.slice(runtime.indexOf('function serializeForScript'), runtime.indexOf('// Register before navigation')) +
+		'\nnetworkView(wc).detailed = true; registerNetworkTrace(sess)', native);
 	const request = { id: 42, method: 'POST', resourceType: 'xhr', url: 'https://claude.ai/api/new-send?secret-query',
 		initiator: 'https://claude.ai/path?secret-ref', uploadData: ['secret-body'], timestamp: 100,
 		frame: { parent: {}, routingId: 3 }, webContents: wc, webContentsId: 7 };
@@ -153,7 +160,7 @@ assert(pageDiagnostics.browserCompletions.join('; ') === 'fetch 200; xmlhttprequ
 	const batch = vm.runInContext('({ firstApi: networkView(wc).firstApi, events: networkView(wc).pending })', native);
 	assert(allowed && batch.events.length === 2 && batch.firstApi === 100, 'main observer allows the original request and captures both stages');
 	assert(!JSON.stringify(batch).includes('secret') && batch.events[1].initiator === 'https://claude.ai', 'main trace strips query, body, cookies and header parameters');
-	context.localStorage = { getItem: () => null };
+	context.localStorage = { getItem: key => key === 'claude_usage_debug_net' ? '1' : null };
 	context.batch = batch;
 	vm.runInContext('networkTrace.watcherAt = 110; receiveMainNetwork(batch)', context);
 	assert(backgroundMessages.at(-1).type === 'refreshUsageData', 'an iframe POST to a new send path refreshes immediately without reading its body');
@@ -168,9 +175,9 @@ assert(pageDiagnostics.browserCompletions.join('; ') === 'fetch 200; xmlhttprequ
 		'\nObject.assign(settingsCard, {createButton: stubButton, el: stubElement, createRow: stubElement}); settingsCard.createDebugRows()', context);
 	await buttons.get('Copy network diagnostics')();
 	assert(copied.includes('Watcher timing: after | watcher=110 firstAPI=100') &&
-		copied.includes('main completed POST /api/new-send | context=iframe') &&
+		copied.includes('main completed POST /api/[redacted] | context=iframe') &&
 		copied.includes('status=200 type=text/event-stream send=stream candidate') && !copied.includes('secret'),
-		'the dedicated button copies safe timing and request evidence without a flag');
+		'the dedicated button copies safe timing and request evidence when enabled');
 	const previous = backgroundMessages.length;
 	context.localStorage.getItem = () => '1';
 	vm.runInContext('receiveMainNetwork(batch)', context);

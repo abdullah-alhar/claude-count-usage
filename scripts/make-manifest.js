@@ -53,6 +53,7 @@ function main() {
     notes: arg('--notes', ''),
     extension: {
       url: downloadUrl(pkg.name),
+      signatureUrl: downloadUrl(pkg.name + '.sig'),
       sha256: pkg.sha256,
       size: pkg.size
     },

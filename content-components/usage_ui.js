@@ -141,7 +141,8 @@ class UsageSection {
 			percentage.textContent = isResetting ? '—' : `${limit.percentage.toFixed(0)}%`;
 			percentage.style.color = color;
 
-			resetTime.innerHTML = this.formatResetTime(limit.resetsAt);
+			resetTime.style.color = isResetting ? SUCCESS_GREEN : '';
+			resetTime.textContent = this.formatResetTime(limit.resetsAt);
 		}
 
 		// Free plan: always show both windows. One that isn't running (never started, or reset)
@@ -188,7 +189,7 @@ class UsageSection {
 			percentage.textContent = `${pct.toFixed(0)}%`;
 			percentage.style.color = color;
 
-			resetTime.innerHTML = '';
+			resetTime.textContent = '';
 		}
 
 		// Remove bars for limits no longer active
@@ -236,6 +237,7 @@ class UsageSection {
 		progressBar.tooltip.textContent = localize('usage.starts_next_message');
 		percentage.textContent = '—';
 		percentage.style.color = '';
+		resetTime.style.color = '';
 		resetTime.textContent = localize('usage.starts_next_message');
 	}
 
@@ -268,7 +270,7 @@ class UsageSection {
 	formatResetTime(timestamp) {
 		if (!timestamp) return '';
 		const diff = timestamp - Date.now();
-		if (diff <= 0) return `<span style="color: ${SUCCESS_GREEN}">${localize('common.resetting')}</span>`;
+		if (diff <= 0) return localize('common.resetting');
 
 		const hours = Math.floor(diff / (1000 * 60 * 60));
 		const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
@@ -295,7 +297,8 @@ class UsageSection {
 					continue;
 				}
 				const isResetting = limit.resetsAt && limit.resetsAt <= Date.now();
-				barElements.resetTime.innerHTML = this.formatResetTime(limit.resetsAt);
+				barElements.resetTime.style.color = isResetting ? SUCCESS_GREEN : '';
+				barElements.resetTime.textContent = this.formatResetTime(limit.resetsAt);
 				if (isResetting) {
 					barElements.percentage.textContent = '—';
 					barElements.percentage.style.color = SUCCESS_GREEN;
@@ -363,6 +366,14 @@ class UsageUI {
 		browser.storage.onChanged.addListener((changes, area) => {
 			if (area !== 'local') return;
 
+			if (changes.usagePlacement) {
+				this.state.placement = changes.usagePlacement.newValue || 'sidebar';
+				if (this.uiReady) this.mountPlacement();
+			}
+			if (changes.showPeakBadge) {
+				this.state.showPeakBadge = changes.showPeakBadge.newValue !== false;
+				if (this.uiReady) this.renderAll();
+			}
 			if (changes.usageSectionCollapsed) {
 				const collapsed = changes.usageSectionCollapsed.newValue === true;
 				if (this.uiReady && collapsed !== this.state.collapsed) {
@@ -385,8 +396,10 @@ class UsageUI {
 			await sleep(100);
 		}
 
-		const stored = await browser.storage.local.get('usageSectionCollapsed');
-		this.state.collapsed = stored.usageSectionCollapsed === true;
+		const stored = await browser.storage.local.get(['usageSectionCollapsed', 'usagePlacement', 'showPeakBadge']);
+		this.state.placement = stored.usagePlacement || 'sidebar';
+		this.state.showPeakBadge = stored.showPeakBadge !== false;
+		this.state.collapsed = stored.usageSectionCollapsed !== false;
 		this.state.sidebarDisplay = await getSidebarDisplayPrefs();
 
 		this.usageSection = new UsageSection();
@@ -396,6 +409,8 @@ class UsageUI {
 		this.setCollapsed(this.state.collapsed, false);
 		this.applySidebarDisplay();
 
+		this.chip = new UsageChip(this);
+		this.chip.render();
 		this.uiReady = true;
 		await Log('UsageUI: Ready');
 
@@ -423,6 +438,7 @@ class UsageUI {
 		const sectionsContainer = document.createElement('ul');
 		sectionsContainer.className = '-mx-1.5 flex flex-1 flex-col px-1.5 gap-px';
 		sectionsContainer.appendChild(this.usageSection.elements.container);
+		if (peakIndicator) content.appendChild(peakIndicator);
 		content.appendChild(sectionsContainer);
 
 		// No promotional footers — usage bars only
@@ -463,38 +479,13 @@ class UsageUI {
 		toggle.appendChild(title);
 		toggle.appendChild(chevron);
 
-		const settingsButton = document.createElement('button');
-		settingsButton.className = 'ut-button ut-button-icon hover:bg-bg-400 hover:text-text-100';
-		settingsButton.style.color = BLUE_HIGHLIGHT;
-		settingsButton.style.padding = '0';
-		settingsButton.style.width = '1rem';
-		settingsButton.style.height = '1rem';
-		settingsButton.innerHTML = `
-			<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 24 24">
-				<path d="M19.43 12.98c.04-.32.07-.64.07-.98 0-.34-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.3-.61-.22l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.23-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98 0 .33.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z"/>
-			</svg>
-		`;
-
-		settingsButton.addEventListener('click', () => {
-			const buttonRect = settingsButton.getBoundingClientRect();
-			document.dispatchEvent(new CustomEvent('ut:toggleSettings', {
-				detail: { position: { top: buttonRect.top - 5, left: buttonRect.right + 5 } }
-			}));
-		});
-
 		// Peak hours indicator
 		const peakIndicator = document.createElement('div');
 		peakIndicator.className = 'text-text-400 text-xs';
 		peakIndicator.style.cssText = `color: ${RED_WARNING}; font-weight: bold; margin-right: 8px; display: none; user-select: none;`;
 		peakIndicator.textContent = localize('usage.peak');
 
-		const actions = document.createElement('div');
-		actions.className = 'ut-row';
-		actions.appendChild(peakIndicator);
-		actions.appendChild(settingsButton);
-
 		header.appendChild(toggle);
-		header.appendChild(actions);
 		return { header, toggle, peakIndicator };
 	}
 
@@ -577,6 +568,27 @@ class UsageUI {
 
 	// ========== MOUNT (attach to page) ==========
 
+	mountPlacement() {
+		if (this.state.placement === 'sidebar') {
+			const { container, toggle } = this.elements.sidebar;
+			if (!this.sidebarRoot?.isConnected || !container.isConnected) this.mountSidebar();
+			if (!container.isConnected) {
+				this.chip.mount('header');
+				return;
+			}
+			if (this.chip.host.parentElement !== toggle.parentElement) {
+				this.chip.host.style.cssText = 'margin-inline-start:auto';
+				toggle.after(this.chip.host);
+			}
+			return;
+		}
+		this.sidebarObserver?.disconnect();
+		clearTimeout(this.sidebarMountTimer);
+		this.sidebarRoot = null;
+		this.elements.sidebar.container.remove();
+		this.chip.mount(this.state.placement);
+	}
+
 	mountSidebar() {
 		const anchor = LayoutManager.getAnchor('sidebar');
 		if (!anchor) return false;
@@ -623,10 +635,11 @@ class UsageUI {
 		const { usageData } = this.state;
 		if (!usageData) return;
 		const session = usageData.limits.session;
-		const showPeak = session && isPeakHours() && !isFreeWindowWaiting(usageData, session)
+		const showPeak = this.state.showPeakBadge !== false && session && isPeakHours() && !isFreeWindowWaiting(usageData, session)
 			&& !usageData.isSpendingCredits(this.state.currentModel);
 		this.elements.sidebar.peakIndicator.style.display = showPeak ? '' : 'none';
 		this.usageSection.render(usageData);
+		this.chip?.render();
 	}
 
 	renderResetTimes() {
@@ -826,7 +839,7 @@ class UsageUI {
 			const mount = () => requestAnimationFrame(() => {
 				mountPending = false;
 				lastMountAt = Date.now();
-				if (!this.sidebarRoot?.isConnected) this.mountSidebar();
+				this.mountPlacement();
 			});
 			const wait = MIN_MOUNT_GAP_MS - (Date.now() - lastMountAt);
 			if (wait > 0) setTimeout(mount, wait);
@@ -845,6 +858,7 @@ class UsageUI {
 			if (timestamp - this.lastUpdateTime >= this.updateInterval) {
 				this.lastUpdateTime = timestamp;
 				this.renderResetTimes();
+				this.chip.render();
 				this.checkExpiredLimits();
 				this.checkLoadError();
 				this.checkModelChange();

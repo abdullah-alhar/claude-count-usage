@@ -17,7 +17,7 @@ const fixtureHtml = `<body><aside><nav>
 	<div><a>First chat</a><a>Second chat</a><a>Plugins</a></div>
 </nav></aside></body>`;
 
-function createFixture() {
+function createFixture(html = fixtureHtml) {
 	const observers = new Set();
 	const timers = new Map();
 	let timerId = 0;
@@ -89,7 +89,7 @@ function createFixture() {
 	// This fixture uses balanced tags and double-quoted attributes only.
 	const document = new Element('document');
 	let current = document;
-	for (const token of fixtureHtml.match(/<[^>]+>|[^<]+/g)) {
+	for (const token of html.match(/<[^>]+>|[^<]+/g)) {
 		if (token.startsWith('</')) {
 			current = current.parentElement;
 		} else if (token.startsWith('<')) {
@@ -102,9 +102,11 @@ function createFixture() {
 		}
 	}
 	document.createElement = tag => new Element(tag);
+	document.body = document.querySelector('body');
 
 	const context = vm.createContext({
 		document,
+		location: { pathname: '/new' },
 		window: { addEventListener() {} },
 		browser: { runtime: { onMessage: { addListener() {} } }, storage: { local: { get: async () => ({}) } } },
 		getComputedStyle: node => ({ visibility: 'visible', ...node.style }),
@@ -125,14 +127,22 @@ function createFixture() {
 		const source = readFileSync(path.join(__dirname, '../content-components', filename), 'utf8');
 		vm.runInContext(source.slice(0, source.lastIndexOf('// Self-initialize')), context);
 	}
+	vm.runInContext(readFileSync(path.join(__dirname, '../content-components/usage_chip.js'), 'utf8'), context);
+	const chip = vm.runInContext('Object.create(UsageChip.prototype)', context);
+	chip.host = document.createElement('div');
 	const logs = [];
 	context.Log = message => logs.push(message);
 	const ui = vm.runInContext('Object.create(UsageUI.prototype)', context);
-	ui.createHeader = () => ({ header: new Element('header'), toggle: new Element('button') });
+	ui.createHeader = () => {
+		const header = new Element('header');
+		const toggle = new Element('button');
+		header.appendChild(toggle);
+		return { header, toggle };
+	};
 	ui.usageSection = { elements: { container: new Element('div') } };
 
 	return {
-		document, ui, logs,
+		document, ui, chip, logs,
 		deliverMutations() {
 			for (const observer of observers) {
 				if (observer.records.length) observer.callback(observer.records.splice(0));
@@ -195,4 +205,56 @@ test('falls back after Artifacts when the Plugins nav row is absent', async () =
 	ui.mountSidebar();
 	assert.equal(document.querySelector('#artifacts').nextElementSibling, document.querySelector(widgetSelector));
 	assert.ok(logs.includes('UsageUI: Sidebar anchor: after Artifacts'));
+});
+
+
+test('sidebar placement mounts a single usage chip beside the disclosure', async () => {
+	const { document, ui } = await setup();
+	ui.state = { placement: 'sidebar' };
+	ui.chip = { host: document.createElement('div') };
+	ui.mountPlacement();
+	ui.mountPlacement();
+	assert.equal(ui.elements.sidebar.toggle.nextElementSibling, ui.chip.host);
+	assert.equal(document.querySelector('#plugins').nextElementSibling, ui.elements.sidebar.container);
+	assert.ok(ui.elements.sidebar.container.contains(ui.chip.host));
+});
+
+
+test('compact sidebar places Usage after Create and before Recents and footer shortcuts', async () => {
+	const { document, ui } = createFixture(`<body><aside><nav>
+	<div id="new"><a>New chat</a></div><div id="create"><button>Create</button></div>
+	<h2 id="recents">Recents</h2><a>Recent chat</a><div><a>Projects</a></div><a>Search</a>
+	</nav></aside></body>`);
+	ui.elements = { sidebar: await ui.createSidebarElements() };
+	ui.mountSidebar();
+	assert.equal(document.querySelector('#create').nextElementSibling, ui.elements.sidebar.container);
+	assert.equal(ui.elements.sidebar.container.nextElementSibling, document.querySelector('#recents'));
+});
+
+test('chip moves between conversation toolbar and titleless New chat and follows a late composer', () => {
+	const { document, chip } = createFixture(`<body><aside><header>Claude</header><textarea></textarea></aside>
+	<main><header id="toolbar"><button data-testid="chat-title-split">Title</button></header></main></body>`);
+	chip.mount('header');
+	assert.equal(chip.host.parentElement, document.querySelector('#toolbar'));
+	document.querySelector('#toolbar').remove();
+	chip.mount('header');
+	assert.equal(chip.host.parentElement, document.body);
+	assert.match(chip.host.style.cssText, /position:fixed/);
+	assert.match(chip.host.style.cssText, /inset-inline-end/);
+	chip.mount('composer');
+	assert.equal(chip.host.parentElement, document.body);
+	const form = document.createElement('form');
+	form.appendChild(document.createElement('textarea'));
+	document.querySelector('main').appendChild(form);
+	chip.mount('composer');
+	chip.mount('composer');
+	assert.equal(chip.host.nextElementSibling, form);
+	assert.equal(chip.host.parentElement, form.parentElement);
+});
+
+test('above composer follows the prompt outside main with Artifacts open', () => {
+	const { document, chip } = createFixture(`<body><main><aside><textarea></textarea></aside></main>
+	<footer><form id="prompt"><div contenteditable="true"></div></form></footer></body>`);
+	chip.mount('composer');
+	assert.equal(chip.host.nextElementSibling, document.querySelector('#prompt'));
 });

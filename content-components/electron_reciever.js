@@ -4,7 +4,7 @@
 async function initElectronReceiver() {
 	console.log('Electron receiver initializing...');
 	const announceTrace = () => console.log(localStorage.getItem('claude_usage_sse_off') === '1'
-		? 'CCU_NETWORK_OFF' : 'CCU_NETWORK_READY');
+		? 'CCU_NETWORK_OFF' : localStorage.getItem('claude_usage_debug_net') === '1' ? 'CCU_NETWORK_DETAIL' : 'CCU_NETWORK_READY');
 	announceTrace();
 	window.addEventListener('storage', event => {
 		if (event.key === 'claude_usage_sse_off') announceTrace();

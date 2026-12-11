@@ -550,6 +550,12 @@ function queueAuthoritativePass(options) {
 	processNextTask();
 }
 
+messageRegistry.register('relayFrameStream', (message, sender) => {
+	if (!sender.tab || !sender.frameId || !sender.url?.startsWith('https://claude.ai/')) return;
+	if (!['claudeUsageTrackerDiag', 'claudeUsageTrackerStream'].includes(message.payload?.type)) return;
+	return browser.tabs.sendMessage(sender.tab.id, message, { frameId: 0 });
+});
+
 messageRegistry.register('appendDebugLogs', (message) => {
 	appendLogEntries(message.entries);
 	return true;
@@ -725,7 +731,7 @@ async function logUsageDelta(orgId, previousUsage, currentUsage, conversationLen
 			deltas
 		};
 
-		await Log(`Usage delta: ${JSON.stringify(entry)}`);
+		await Log("Usage delta recorded");
 	}
 }
 

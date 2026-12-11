@@ -31,11 +31,18 @@ function loadPageTokenizer() {
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadPageTokenizer, { once: true });
 else loadPageTokenizer();
 
-if (window !== window.top) {
+if (window === window.top) {
+	chrome.runtime.onMessage.addListener((message, sender) => {
+		if (sender.id === chrome.runtime.id && message.type === 'relayFrameStream' &&
+			['claudeUsageTrackerDiag', 'claudeUsageTrackerStream'].includes(message.payload?.type)) {
+			window.postMessage(message.payload, location.origin);
+		}
+	});
+} else {
 	window.addEventListener('message', event => {
 		if (event.source === window && event.origin === location.origin &&
 			['claudeUsageTrackerDiag', 'claudeUsageTrackerStream'].includes(event.data?.type)) {
-			window.top.postMessage(event.data, location.origin);
+			chrome.runtime.sendMessage({ type: 'relayFrameStream', payload: event.data }, () => void chrome.runtime.lastError);
 		}
 	});
 	desktopSseWatcherLoaded.then(() => window.postMessage({ type: 'claudeUsageTrackerPing' }, location.origin));

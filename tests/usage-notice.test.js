@@ -257,6 +257,7 @@ function createUISandbox() {
 		console
 	};
 
+	sandbox.UsageChip = class { render() {} };
 	vm.createContext(sandbox);
 
 	// 1. Evaluate localization
@@ -460,6 +461,11 @@ function runFreePlanWaitingRowTests(UsageData, UsageSection) {
 	paidSection.render(paid);
 	assert(!paidSection.limitBars.has('weekly'), 'paid: no invented weekly waiting row');
 	assert(rowText(paidSection, 'session') && rowText(paidSection, 'session').reset !== WAIT, 'paid: expired session keeps the normal resetting display');
+	const label = '<img src=x onerror=alert(1)>';
+	paidSection.formatResetTime = () => label;
+	paidSection.render(paid);
+	const time = paidSection.limitBars.get('session').resetTime;
+	assert(time.textContent === label && time.children.length === 0, 'reset label displays markup as plain text without creating an image');
 }
 
 // ─── Main Execution ──────────────────────────────────────────────────────────

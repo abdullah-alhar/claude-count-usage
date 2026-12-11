@@ -1,3 +1,5 @@
+import '../lib/redact.js';
+
 // Configuration object (moved from constants.json)
 const CONFIG = {
 	// Derived from Anthropic's published per-token pricing (Sep 2026):
@@ -144,7 +146,7 @@ function fillEstimatedCaps(caps) {
 
 CONFIG.ESTIMATED_CAPS = fillEstimatedCaps(CONFIG.ESTIMATED_CAPS);
 
-const FORCE_DEBUG = true; // Set to true to force debug mode
+const FORCE_DEBUG = false; // Set to true to force debug mode
 
 setStorageValue('force_debug', FORCE_DEBUG);
 
@@ -162,7 +164,10 @@ let logFlushScheduled = false;
 // overlapped, which they do constantly at page load - exactly the lines a startup report needs.
 function appendLogEntries(entries) {
 	if (!Array.isArray(entries) || entries.length === 0) return;
-	pendingLogEntries.push(...entries.slice(-1000));
+	for (const entry of entries.slice(-1000)) {
+		pendingLogEntries.push({ safeFormat: 1, timestamp: new Date().toISOString(), sender: 'content',
+			level: redact(entry?.level), message: redact(entry?.message) });
+	}
 	if (pendingLogEntries.length > 1000) pendingLogEntries = pendingLogEntries.slice(-1000);
 	scheduleLogFlush();
 }
@@ -207,6 +212,7 @@ async function RawLog(sender, ...args) {
 		if (!debugUntil || debugUntil <= Date.now()) return;
 	}
 
+	args = args.map(redact);
 	if (level === "warn") {
 		console.warn("[UsageTracker]", ...args);
 	} else if (level === "error") {
@@ -223,49 +229,11 @@ async function RawLog(sender, ...args) {
 		fractionalSecondDigits: 3
 	});
 
-	let message = args.map(arg => {
-		if (arg instanceof Error) {
-			return arg.stack || `${arg.name}: ${arg.message}`;
-		}
-		if (typeof arg === 'object') {
-			if (arg === null) return 'null';
-			try {
-				// The replacer used to be Object.getOwnPropertyNames(arg), which JSON.stringify treats
-				// as a property ALLOWLIST APPLIED AT EVERY NESTING LEVEL - not a depth hint. Nested
-				// objects silently kept only keys that happened to also exist at the top level, so
-				// every logged payload came out hollowed: the completion body logged its tools as 30
-				// empty {}, and turn_message_uuids read as {} when it was populated. It was presumably
-				// there so Errors would serialise, but the `arg instanceof Error` branch above already
-				// covers that.
-				//
-				// The seen-set is what the allowlist accidentally provided: a guard against circular
-				// graphs. Without it a self-referencing object throws and lands in the catch below as
-				// a useless "[object Object]".
-				const seen = new WeakSet();
-				return JSON.stringify(arg, (key, value) => {
-					if (typeof value === 'object' && value !== null) {
-						if (seen.has(value)) return '[Circular]';
-						seen.add(value);
-					}
-					return value;
-				}, 2);
-			} catch (e) {
-				return String(arg);
-			}
-		}
-		return String(arg);
-	}).join(' ');
-
-	// Cap per-entry size so a large payload (e.g. a base64 proxyFetch body) can't blow the storage
-	// quota. With the 1000-entry cap this bounds debug_logs well under the 10MB local limit.
-	const MAX_LOG_MESSAGE = 2000;
-	if (message.length > MAX_LOG_MESSAGE) {
-		message = message.slice(0, MAX_LOG_MESSAGE) + `…[truncated ${message.length - MAX_LOG_MESSAGE} chars]`;
-	}
+	const message = args.join(' ').slice(0, 2000);
 
 	// Append to the in-memory buffer (bounded) and let the debounced flush persist it — no awaited
 	// storage I/O in the caller's path.
-	pendingLogEntries.push({ timestamp, sender, level, message });
+	pendingLogEntries.push({ safeFormat: 1, timestamp, sender, level, message });
 	if (pendingLogEntries.length > 1000) pendingLogEntries.shift();
 	scheduleLogFlush();
 }

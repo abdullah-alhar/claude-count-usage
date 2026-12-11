@@ -19,6 +19,10 @@ const https = require('https');
 const { pipeline } = require('stream/promises');
 const { Script } = require('vm');
 
+const RELEASE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAt+2pLNw45tuG5xcdqOkSVPIBw6XrynEIHkWq9yE2i0c=
+-----END PUBLIC KEY-----`;
+
 const APP_DIR_NAME = 'ClaudeCountUsage';
 const STATE_FILE = 'state.json';
 
@@ -396,16 +400,19 @@ function applyUpdatePackage({ packageDir, root = ccuRoot(), version = null, onPr
 
 // Runs a validated package from a zip file: verify → unpack → apply.
 async function applyUpdateZip({ zipPath, sha256, root = ccuRoot(), version = null, onProgress = () => {} }) {
-  if (sha256) {
-    onProgress({ phase: 'verifying', percent: 80 });
-    const actual = await sha256File(zipPath);
-    if (normalizeSha(actual) !== normalizeSha(sha256)) {
-      throw new Error(`Checksum mismatch (expected ${normalizeSha(sha256).slice(0, 12)}…, got ${actual.slice(0, 12)}…)`);
-    }
+  if (!/^[a-f0-9]{64}$/.test(normalizeSha(sha256))) throw new Error('Expected SHA-256 is required');
+  onProgress({ phase: 'verifying', percent: 80 });
+  const bytes = fs.readFileSync(zipPath);
+  const actual = crypto.createHash('sha256').update(bytes).digest('hex');
+  if (actual !== normalizeSha(sha256)) throw new Error('Checksum mismatch');
+  if (!fs.existsSync(zipPath + '.sig')) throw new Error('Release signature is required');
+  const signature = fs.readFileSync(zipPath + '.sig');
+  if (signature.length !== 64 || !crypto.verify(null, bytes, RELEASE_PUBLIC_KEY, signature)) {
+    throw new Error('Invalid release signature');
   }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ccu-update-'));
   try {
-    extractZipFile(zipPath, work);
+    extractZipBuffer(bytes, work);
     return applyUpdatePackage({ packageDir: work, root, version, onProgress });
   } finally {
     try { fs.rmSync(work, { recursive: true, force: true }); } catch {}

@@ -117,179 +117,90 @@ function findAsarUnder(dir, maxDepth = 4) {
 
 // ─── Network Downloader (Zero external deps) ────────────────
 
-function httpGet(url) {
-  return new Promise((resolve, reject) => {
-    const https = require('https');
-    const http = require('http');
-    const client = url.startsWith('https:') ? https : http;
+const DOWNLOAD_HOSTS = [
+  'claude.ai', 'downloads.claude.ai', 'github.com', 'api.github.com',
+  'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'raw.githubusercontent.com'
+];
 
-    const req = client.get(url, { headers: { 'User-Agent': 'ClaudeCountUsage-Installer' } }, (res) => {
-      // Handle redirects
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        let redirectUrl = res.headers.location;
-        if (!redirectUrl.startsWith('http')) {
-          const parsed = new URL(url);
-          redirectUrl = new URL(redirectUrl, parsed.origin).href;
-        }
-        return httpGet(redirectUrl).then(resolve).catch(reject);
-      }
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        return reject(new Error(`HTTP ${res.statusCode} from ${url}`));
-      }
-      let data = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => resolve(data));
-    });
-    req.on('error', reject);
-    req.setTimeout(30000, () => {
-      req.destroy();
-      reject(new Error(`Timeout fetching ${url}`));
-    });
-  });
-}
-
-function downloadFile(url, destPath, onProgress, maxRetries = 5) {
-  // If curl is available (Windows 10/11 has curl.exe, macOS has /usr/bin/curl), use it with native resume
-  const canUseCurl = (() => {
-    try {
-      execFileSync('curl', ['--version'], { stdio: 'ignore' });
-      return true;
-    } catch {
-      return false;
-    }
-  })();
-
-  if (canUseCurl) {
-    try {
-      fs.mkdirSync(path.dirname(destPath), { recursive: true });
-      console.log('Downloading using system curl (resumable with retries)...');
-      execFileSync('curl', [
-        '-fL',
-        '-C', '-',                       // Resume previous partial download
-        '--retry', '5',                  // Retry on transient errors
-        '--retry-delay', '2',
-        '--retry-connrefused',
-        '--connect-timeout', '30',
-        '-A', 'ClaudeCountUsage-Installer',
-        '-o', destPath,
-        url
-      ], { stdio: 'inherit' });
-
-      if (fs.existsSync(destPath) && fs.statSync(destPath).size > 10 * 1024 * 1024) {
-        return Promise.resolve(destPath);
-      }
-    } catch (curlErr) {
-      console.log('curl download interrupted or failed, using Node.js resume downloader...');
-    }
+function checkedDownloadUrl(value, base) {
+  const url = new URL(value, base);
+  if (url.protocol !== 'https:' || !DOWNLOAD_HOSTS.includes(url.hostname) || url.port || url.username || url.password) {
+    throw new Error('Unexpected installer download origin');
   }
-
-  // Pure Node.js resilient downloader with HTTP Range header resume
-  return (async () => {
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        await attemptNodeDownload(url, destPath, onProgress);
-        return destPath;
-      } catch (err) {
-        console.warn(`\n[Download] Connection interrupted (${err.message || err}). Resuming (attempt ${attempt}/${maxRetries}) in 2s...`);
-        if (attempt === maxRetries) throw err;
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-    }
-    return destPath;
-  })();
+  return url;
 }
 
-function attemptNodeDownload(url, destPath, onProgress) {
-  return new Promise((resolve, reject) => {
-    const https = require('https');
-    const http = require('http');
-
-    function resolveUrl(targetUrl, depth = 0) {
-      if (depth > 6) return reject(new Error('Too many redirects'));
-      const client = targetUrl.startsWith('https:') ? https : http;
-      client.get(targetUrl, { headers: { 'User-Agent': 'ClaudeCountUsage-Installer' } }, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          let redirectUrl = res.headers.location;
-          if (!redirectUrl.startsWith('http')) {
-            const parsed = new URL(targetUrl);
-            redirectUrl = new URL(redirectUrl, parsed.origin).href;
-          }
-          res.resume();
-          return resolveUrl(redirectUrl, depth + 1);
-        }
-        res.destroy();
-        doDownload(targetUrl);
-      }).on('error', reject);
-    }
-
-    function doDownload(finalUrl) {
-      let startOffset = 0;
-      if (fs.existsSync(destPath)) {
-        startOffset = fs.statSync(destPath).size;
-      }
-
-      const headers = { 'User-Agent': 'ClaudeCountUsage-Installer' };
-      if (startOffset > 0) {
-        headers['Range'] = `bytes=${startOffset}-`;
-      }
-
-      const client = finalUrl.startsWith('https:') ? https : http;
-      const req = client.get(finalUrl, { headers }, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          return resolveUrl(res.headers.location);
-        }
-
-        let isRange = false;
-        let total = 0;
-        let received = 0;
-
-        if (res.statusCode === 206) {
-          isRange = true;
-          const cl = Number(res.headers['content-length'] || 0);
-          total = startOffset + cl;
-          received = startOffset;
-          console.log(`\nResuming download from byte ${startOffset} (${((startOffset / total) * 100).toFixed(0)}%)...`);
-        } else if (res.statusCode === 200) {
-          total = Number(res.headers['content-length'] || 0);
-          received = 0;
-          startOffset = 0;
-        } else if (res.statusCode === 416) {
-          // Range Not Satisfiable: file is already completely downloaded!
-          res.resume();
-          return resolve(destPath);
-        } else {
-          return reject(new Error(`HTTP ${res.statusCode} from ${finalUrl}`));
-        }
-
-        fs.mkdirSync(path.dirname(destPath), { recursive: true });
-        const out = fs.createWriteStream(destPath, { flags: isRange ? 'a' : 'w' });
-
-        res.on('data', (chunk) => {
-          received += chunk.length;
-          if (onProgress && total > 0) onProgress(received / total);
-        });
-
-        res.pipe(out);
-        res.on('error', (err) => {
-          out.close();
-          reject(err);
-        });
-        out.on('finish', () => {
-          out.close();
-          resolve(destPath);
-        });
-        out.on('error', reject);
-      });
-
-      req.on('error', reject);
-      req.setTimeout(60000, () => {
-        req.destroy(new Error('Connection timeout'));
-      });
-    }
-
-    resolveUrl(url);
+async function installerResponse(value, redirects = 0) {
+  const url = checkedDownloadUrl(value);
+  const response = await new Promise((resolve, reject) => {
+    const req = require('https').get(url, { headers: { 'User-Agent': 'ClaudeCountUsage-Installer' } }, resolve);
+    req.setTimeout(30000, () => req.destroy(new Error('Installer download timed out')));
+    req.on('error', reject);
   });
+  if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+    response.resume();
+    if (redirects >= 5) throw new Error('Too many redirects');
+    return installerResponse(checkedDownloadUrl(response.headers.location, url), redirects + 1);
+  }
+  if (response.statusCode !== 200) {
+    response.resume();
+    throw new Error(`Installer download failed with HTTP ${response.statusCode}`);
+  }
+  return response;
+}
+
+async function httpGet(url) {
+  const response = await installerResponse(url);
+  response.setEncoding('utf8');
+  let data = '';
+  for await (const chunk of response) data += chunk;
+  return data;
+}
+
+async function downloadFile(url, dest, onProgress) {
+  const response = await installerResponse(url);
+  const total = Number(response.headers['content-length']);
+  let bytes = 0;
+  response.on('data', chunk => {
+    bytes += chunk.length;
+    if (total && onProgress) onProgress(bytes / total);
+  });
+  const work = fs.mkdtempSync(path.join(path.dirname(dest), 'incoming-'));
+  try {
+    const incoming = path.join(work, 'package');
+    await require('stream/promises').pipeline(response, fs.createWriteStream(incoming, { mode: 0o600 }));
+    fs.renameSync(incoming, dest);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+function verifyWindowsPublisher(file, run = execFileSync) {
+  try {
+    const output = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath $env:CCU_MSIX; " +
+      "[pscustomobject]@{status=$s.Status.ToString();publisher=$s.SignerCertificate.GetNameInfo('SimpleName',$false)} | ConvertTo-Json -Compress"
+    ], { encoding: 'utf8', env: { ...process.env, CCU_MSIX: file } });
+    const { status, publisher } = JSON.parse(output);
+    if (status === 'Valid' && /^(Anthropic|Anthropic,? PBC)$/i.test(publisher)) return;
+  } catch {}
+  fs.rmSync(file, { force: true });
+  throw new Error('Claude MSIX failed Anthropic publisher or signature verification. Package discarded.');
+}
+
+function installerCache() {
+  const dir = path.join(updater.ccuRoot(), 'downloads');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (fs.lstatSync(dir).isSymbolicLink()) throw new Error('Unsafe installer cache');
+  if (process.platform === 'win32') {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; $acl=New-Object System.Security.AccessControl.DirectorySecurity; " +
+      "$acl.SetAccessRuleProtection($true,$false); $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; " +
+      "$rule=New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'); " +
+      "$acl.AddAccessRule($rule); Set-Acl -LiteralPath $env:CCU_CACHE -AclObject $acl"
+    ], { env: { ...process.env, CCU_CACHE:dir } });
+  } else fs.chmodSync(dir, 0o700);
+  return dir;
 }
 
 async function getMacDownloadUrl() {
@@ -310,9 +221,11 @@ async function getWindowsDownloadUrl(arch = 'x64') {
   return new Promise((resolve, reject) => {
     const https = require('https');
     const req = https.get(WIN_LATEST_REDIRECT(arch), { headers: { 'User-Agent': 'ClaudeCountUsage-Installer' } }, (res) => {
+      res.resume();
       const loc = res.headers.location;
       if (!loc) return reject(new Error(`Expected redirect from MSIX endpoint, got HTTP ${res.statusCode}`));
       const match = loc.match(/\/([\d.]+)\/Claude-[^/]+\.msix$/);
+      try { checkedDownloadUrl(loc); } catch (err) { return reject(err); }
       resolve({ url: loc, version: match ? match[1] : 'latest' });
     });
     req.on('error', reject);
@@ -486,7 +399,8 @@ function isZipComplete(filePath) {
   }
 }
 
-async function downloadClaude(destDir = os.tmpdir(), macRelease = null) {
+async function downloadClaude(macRelease = null) {
+  const destDir = installerCache();
   const plat = os.platform();
   const arch = os.arch() === 'arm64' ? 'arm64' : 'x64';
 
@@ -534,6 +448,7 @@ async function downloadClaude(destDir = os.tmpdir(), macRelease = null) {
         try { fs.rmSync(zipAlias, { force: true }); } catch {}
       } else {
         console.log(`Using verified cached package: ${dest}`);
+        verifyWindowsPublisher(dest);
         return { filePath: dest, version, platform: 'win32' };
       }
     }
@@ -551,6 +466,7 @@ async function downloadClaude(destDir = os.tmpdir(), macRelease = null) {
       await downloadFile(url, dest);
     }
 
+    verifyWindowsPublisher(dest);
     return { filePath: dest, version, platform: 'win32' };
   }
 
@@ -1980,9 +1896,10 @@ async function installMacDesktop(extensionDir) {
       ? `Claude Desktop: using installed ${version || 'not found'} (version check skipped).`
       : `Claude Desktop: installed ${version || 'not found'}, official release ${release.version}.`);
     if (action === 'download') {
-      const { filePath } = await downloadClaude(stage, release);
+      const { filePath } = await downloadClaude(release);
       execFileSync('/usr/bin/ditto', ['-xk', filePath, stage]);
       if (macVersion(candidate) !== release.version || !signedByAnthropic(candidate, official) || !hasSignedMacUpdater(candidate)) {
+        fs.rmSync(filePath, { force: true });
         throw new Error('Downloaded Claude Desktop failed version or signature verification. Existing app was not replaced.');
       }
     } else {
@@ -2210,33 +2127,57 @@ function cmdLocate() {
   console.log('FOUND:' + install.appPath);
 }
 
-function cmdDelete() {
-  const install = locateClaude();
-  if (!install) {
-    console.log('NOT_FOUND');
-    process.exit(1);
-  }
-  if (install.protected) {
-    console.log('PROTECTED:' + install.appPath);
-    process.exit(2);
-  }
-
+async function askYes(prompt) {
+  const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
   try {
-    if (install.platform === 'darwin') {
-      execFileSync('pkill', ['-x', 'Claude'], { stdio: 'ignore' });
-    } else if (install.platform === 'win32') {
-      execFileSync('taskkill', ['/f', '/im', 'Claude.exe'], { stdio: 'ignore' });
-    }
-  } catch {}
+    return await new Promise(resolve => {
+      rl.once('close', () => resolve(false));
+      rl.question(prompt + ' Type yes: ', answer => resolve(answer === 'yes'));
+    });
+  } finally { rl.close(); }
+}
 
-  if (!fs.existsSync(install.appPath)) {
-    console.log('NOT_FOUND');
-    process.exit(1);
+async function restoreOfficialClaude(appPath) {
+  const { filePath, version, platform } = await downloadClaude();
+  if (platform === 'win32') {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      "$ErrorActionPreference='Stop'; Add-AppxPackage -Path $env:CCU_MSIX"],
+      { env: { ...process.env, CCU_MSIX: filePath }, stdio: 'inherit' });
+    return;
   }
+  const stage = fs.mkdtempSync(path.join(path.dirname(appPath), '.claude-restore-'));
+  try {
+    execFileSync('/usr/bin/ditto', ['-xk', filePath, stage]);
+    const candidate = path.join(stage, 'Claude.app');
+    if (macVersion(candidate) !== version || !signedByAnthropic(candidate,
+      ANTHROPIC_SIGNATURE + ' and identifier "com.anthropic.claudefordesktop"')) {
+      fs.rmSync(filePath, { force: true });
+      throw new Error('Official Claude Desktop signature or version verification failed');
+    }
+    if (fs.existsSync(appPath)) throw new Error('Claude Desktop already exists at the destination');
+    fs.renameSync(candidate, appPath);
+  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+}
 
-  fs.rmSync(install.appPath, { recursive: true, force: true });
-  try { fs.rmSync(updater.ccuRoot(), { recursive: true, force: true }); } catch {}
-  console.log('DELETED:' + install.appPath);
+async function cmdDelete({ locate = locateClaude, patched = isAsarPatched, ask = askYes, remove = fs.rmSync } = {}) {
+  const install = locate();
+  if (install?.protected) throw new Error('Managed Claude Desktop installation. Use Windows Settings to manage the app.');
+  const root = updater.ccuRoot();
+  let appPath = null;
+  if (install && patched(install.asarPath)) {
+    appPath = install.appPath;
+    if (install.platform === 'win32' && !install.portable) {
+      const programs = path.join(process.env.LOCALAPPDATA, 'Programs', 'Claude');
+      if (appPath !== programs) throw new Error('Claude was found in a data directory. Automatic removal is unsafe.');
+    }
+  }
+  const paths = [appPath, root].filter(Boolean);
+  console.log('The following folders and their contents will be removed:');
+  for (const target of paths) console.log(target);
+  if (!await ask('Remove these folders?')) return;
+  if (appPath) closeRunningClaude();
+  for (const target of paths) remove(target, { recursive: true, force: true });
+  if (appPath && await ask('Install official Claude Desktop?')) await restoreOfficialClaude(appPath);
 }
 
 // ─── Offline update (used by tests and by hand) ─────────────
@@ -2351,7 +2292,7 @@ if (require.main === module) {
         process.exit(0);
         break;
       case 'delete':
-        cmdDelete();
+        await cmdDelete();
         process.exit(0);
         break;
       default:
@@ -2376,6 +2317,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  httpGet,
+  downloadFile,
+  verifyWindowsPublisher,
   locateClaude,
   downloadClaude,
   installDownloadedClaude,

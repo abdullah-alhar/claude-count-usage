@@ -4,17 +4,13 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release version (leave blank to use the desktop manifest)'
-        required: false
-
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.ref_type == 'tag' && github.ref_protected
+    environment: release
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,8 +25,6 @@ jobs:
           cache: false
 
       - name: Check release version
-        env:
-          REQUESTED_TAG: ${{ inputs.tag }}
         shell: bash
         run: |
           VERSION=$(node -p "require('./manifest_electron.json').version")
@@ -39,13 +33,7 @@ jobs:
             exit 1
           fi
           EXPECTED_TAG="v$VERSION"
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            REQUESTED_TAG=$(printf '%s' "$REQUESTED_TAG" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-            RELEASE_TAG=${REQUESTED_TAG:-$EXPECTED_TAG}
-            RELEASE_TAG="v${RELEASE_TAG#[vV]}"
-          else
-            RELEASE_TAG="$GITHUB_REF_NAME"
-          fi
+          RELEASE_TAG="$GITHUB_REF_NAME"
           if [[ "$RELEASE_TAG" != "$EXPECTED_TAG" ]]; then
             printf '::error::Release tag %q does not match the desktop manifest. Use %s for this revision.\n' "$RELEASE_TAG" "$EXPECTED_TAG"
             exit 1
@@ -59,6 +47,11 @@ jobs:
         run: |
           node scripts/build-package.js
           bash scripts/build-migration-installers.sh
+
+      - name: Sign update package
+        env:
+          CCU_RELEASE_PRIVATE_KEY: ${{ secrets.CCU_RELEASE_PRIVATE_KEY }}
+        run: node scripts/sign-release.js
 
       - name: Verify release artifacts
         run: |
@@ -75,7 +68,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          ASSETS=(dist/latest.json dist/ccu-extension.zip dist/Mac.installer.zip dist/windows.installer.zip)
+          ASSETS=(dist/ccu-extension.zip.sig dist/ccu-installer.zip dist/install.command dist/uninstall.command dist/install.bat dist/uninstall.bat dist/latest.json dist/ccu-extension.zip dist/Mac.installer.zip dist/windows.installer.zip)
           RELEASE_JSON="$RUNNER_TEMP/ccu-release.json"
           read_release() {
             gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
@@ -87,14 +80,9 @@ jobs:
               echo "::error::This release is already published."
               exit 1
             fi
-            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$(jq -r .target_commitish "$RELEASE_JSON")" != "$GITHUB_SHA" ]]; then
-              gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA"
-            fi
             gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
           else
-            TAG_ARGS=(--target "$GITHUB_SHA")
-            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then TAG_ARGS=(--verify-tag); fi
-            gh release create "$RELEASE_TAG" "${TAG_ARGS[@]}" --draft --generate-notes "${ASSETS[@]}"
+            gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes "${ASSETS[@]}"
           fi
           read_release
           node scripts/verify-release.js dist "$RELEASE_JSON"

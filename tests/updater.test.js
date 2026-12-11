@@ -274,10 +274,18 @@ async function testChecksumAsync() {
 		fs.mkdirSync(previousDir, { recursive: true });
 		fs.writeFileSync(path.join(previousDir, 'manifest.json'), '{"version":"1.6.0"}');
 
+		const crypto = require('node:crypto');
+		const keys = crypto.generateKeyPairSync('ed25519');
+		const source = fs.readFileSync(require.resolve('../ccu-update.js'), 'utf8');
+		const fixture = path.join(root, 'fixture-updater.cjs');
+		fs.writeFileSync(fixture, source.replace(/-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/,
+			keys.publicKey.export({ format: 'pem', type: 'spki' }).trim()));
+		const fixtureUpdater = require(fixture);
+		fs.writeFileSync(zipPath + '.sig', crypto.sign(null, fs.readFileSync(zipPath), keys.privateKey));
 		const sha = await updater.sha256File(zipPath);
-		await assert.rejects(updater.applyUpdateZip({ zipPath, sha256: sha, version: '1.7.2', root }), /version does not match/);
+		await assert.rejects(fixtureUpdater.applyUpdateZip({ zipPath, sha256: sha, version: '1.7.2', root }), /version does not match/);
 		check(updater.readExtensionVersion(previousDir) === '1.6.0', 'a version mismatch keeps the previous version usable');
-		const result = await updater.applyUpdateZip({ zipPath, sha256: sha, root });
+		const result = await fixtureUpdater.applyUpdateZip({ zipPath, sha256: sha, root });
 		check(result.version === '1.7.0', 'a matching checksum installs the package');
 		check(fs.existsSync(path.join(root, 'extension', 'manifest.json')), 'package contents land in the user folder');
 	} finally {

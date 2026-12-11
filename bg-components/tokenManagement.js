@@ -73,7 +73,7 @@ async function getTextFromContent(content, includeEphemeral = false, api = null,
 							const syncText = await api.getSyncText(syncObj);
 							if (syncText) {
 								textPieces.push(syncText);
-								await Log("Retrieved Google Drive document content successfully:", syncText);
+								await Log("Retrieved Google Drive document content successfully:");
 							}
 						} catch (error) {
 							await Log("error", "Error fetching Google Drive document:", error);

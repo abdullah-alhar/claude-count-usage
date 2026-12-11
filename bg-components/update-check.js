@@ -97,7 +97,7 @@ function selectUpdatePackage(release, manifest) {
 	const manifestDigest = manifest?.version === release.tag_name.slice(1) && manifest.extension?.url === url
 		&& normalizeDigest(manifest.extension.sha256);
 	const sha256 = apiDigest || manifestDigest;
-	return sha256 ? { url, sha256, size: asset.size || manifest?.extension?.size || null } : null;
+	return sha256 ? { url, signatureUrl: url + '.sig', sha256, size: asset.size || manifest?.extension?.size || null } : null;
 }
 
 export function buildUpdateStatus(release, currentVersion, platform, now, manifest = null) {

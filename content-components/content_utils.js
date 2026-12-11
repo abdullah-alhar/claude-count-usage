@@ -62,6 +62,7 @@ window.addEventListener('error', async function (event) {
 });
 
 window.addEventListener('unhandledrejection', async function (event) {
+	if (event.reason?.message === 'Extension context invalidated.') return;
 	await logError(event.reason);
 
 });
@@ -127,7 +128,7 @@ async function flushLogs() {
 
 // Logging function
 async function Log(...args) {
-	const sender = `content:${document.title.substring(0, 20)}${document.title.length > 20 ? '...' : ''}`;
+	const sender = 'content';
 	let level = "debug";
 
 	// If first argument is a valid log level, use it and remove it from args
@@ -137,8 +138,13 @@ async function Log(...args) {
 
 	// Gate: when FORCE_DEBUG is off, only log within the debug window. When on, skip the storage read.
 	if (!FORCE_DEBUG) {
-		const result = await browser.storage.local.get('debug_mode_until');
-		const debugUntil = result.debug_mode_until;
+		let debugUntil;
+		try {
+			({ debug_mode_until: debugUntil } = await browser.storage.local.get('debug_mode_until'));
+		} catch {
+			// Reloading the extension disconnects storage for already-open content scripts.
+			return;
+		}
 		if (!debugUntil || debugUntil <= Date.now()) return;
 	}
 
@@ -146,6 +152,8 @@ async function Log(...args) {
 }
 
 function writeTrackerLog(level, sender, args) {
+	args = args.map(redact);
+	sender = redact(sender);
 	if (level === "warn") {
 		console.warn("[UsageTracker]", ...args);
 	} else if (level === "error") {
@@ -162,31 +170,10 @@ function writeTrackerLog(level, sender, args) {
 		fractionalSecondDigits: 3
 	});
 
-	let message = args.map(arg => {
-		if (arg instanceof Error) {
-			return arg.stack || `${arg.name}: ${arg.message}`;
-		}
-		if (typeof arg === 'object') {
-			// Handle null case
-			if (arg === null) return 'null';
-			// For other objects, try to stringify with error handling
-			try {
-				return JSON.stringify(arg, Object.getOwnPropertyNames(arg), 2);
-			} catch (e) {
-				return String(arg);
-			}
-		}
-		return String(arg);
-	}).join(' ');
-
-	// Cap per-entry size so a large payload can't bloat storage past quota.
-	const MAX_LOG_MESSAGE = 2000;
-	if (message.length > MAX_LOG_MESSAGE) {
-		message = message.slice(0, MAX_LOG_MESSAGE) + `…[truncated ${message.length - MAX_LOG_MESSAGE} chars]`;
-	}
+	const message = args.join(' ').slice(0, 2000);
 
 	// Buffer + debounced flush — no awaited storage I/O in the caller's path.
-	pendingLogEntries.push({ timestamp, sender, level, message });
+	pendingLogEntries.push({ safeFormat: 1, timestamp, sender, level, message });
 	if (pendingLogEntries.length > 1000) pendingLogEntries.shift();
 	scheduleLogFlush();
 }
@@ -267,6 +254,7 @@ async function sendBackgroundMessage(message) {
 			const response = await browser.runtime.sendMessage(enrichedMessage);
 			if (message.type !== 'getConfig' || response) return response;
 		} catch (error) {
+			if (error.message === 'Extension context invalidated.') return;
 			if (!error.message?.includes('Receiving end does not exist')) throw error;
 		}
 
@@ -637,14 +625,14 @@ async function injectStyles() {
 // Checked in order; first match() wins.
 
 const SIDEBAR_ROOT_SELECTOR = 'aside, nav, [role="complementary"], [role="navigation"]';
-const SIDEBAR_NAV_LABELS = ['Plugins', 'Artifacts', 'Projects', 'Search', 'New'];
+const SIDEBAR_NAV_LABELS = ['Plugins', 'Artifacts', 'Create', 'Projects', 'Search', 'New chat', 'New'];
 const SIDEBAR_NAV_CONTROL = 'a, button, [role="link"], [role="button"]';
 
 function getSidebarNavAnchor(sidebar) {
 	const controls = new Map();
 	for (const element of sidebar.querySelectorAll(`${SIDEBAR_NAV_CONTROL}, h2, h3, [role="heading"]`)) {
 		if (!element.getClientRects().length || element.closest('[hidden], [aria-hidden="true"], [inert]')) continue;
-		if (element.textContent.trim() === 'Pinned' && getComputedStyle(element).visibility === 'visible') break;
+		if (['Pinned', 'Recents', 'Chats and tasks'].includes(element.textContent.trim()) && getComputedStyle(element).visibility === 'visible') break;
 		if (!element.matches(SIDEBAR_NAV_CONTROL)) continue;
 		const label = [element, ...element.querySelectorAll('*')].find(node =>
 			SIDEBAR_NAV_LABELS.includes(node.textContent.trim()) &&
@@ -656,7 +644,9 @@ function getSidebarNavAnchor(sidebar) {
 		if (label && !controls.has(label)) controls.set(label, element);
 	}
 
-	const label = SIDEBAR_NAV_LABELS.find(name => controls.has(name));
+	// In the compact sidebar, Projects and Search are footer links below Recents.
+	const label = controls.has('New chat') && controls.has('Create') ? 'Create' :
+		SIDEBAR_NAV_LABELS.find(name => controls.has(name));
 	if (!label) return null;
 
 	const control = controls.get(label);

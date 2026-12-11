@@ -12,7 +12,8 @@ title Claude Count Usage Installer
 ::    and directly patches official Claude Desktop.
 :: =============================================================
 
-set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/archive/refs/heads/main.zip"
+set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.0/ccu-installer.zip"
+set "EXPECTED_SHA256=cdb266018df57a04305592d4164a99efe27c083c72124e0212a868eae6d4ab4c"
 
 cls
 echo.
@@ -57,13 +58,19 @@ if errorlevel 1 (
 )
 
 echo [Extracting] Unpacking extension files...
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; if ((Get-FileHash -LiteralPath $env:ZIP_PATH -Algorithm SHA256).Hash -ne $env:EXPECTED_SHA256) { exit 1 }"
+if errorlevel 1 (
+    del /f /q "%ZIP_PATH%"
+    echo [ERROR] Installer SHA-256 verification failed. Download discarded.
+    exit /b 1
+)
 powershell -NoProfile -Command "Expand-Archive -LiteralPath $env:ZIP_PATH -DestinationPath $env:TMP_DIR -ErrorAction Stop"
 if errorlevel 1 (
     echo [ERROR] Failed to unpack extension archive.
     goto :install_failed
 )
 
-set "EXT_DIR=%TMP_DIR%\claude-count-usage-main"
+set "EXT_DIR=%TMP_DIR%\payload"
 if not exist "%EXT_DIR%\manifest_electron.json" goto :missing_files
 if not exist "%EXT_DIR%\desktop-injector.js" goto :missing_files
 if not exist "%EXT_DIR%\wrapper-runtime.js" goto :missing_files

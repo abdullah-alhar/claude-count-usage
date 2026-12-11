@@ -68,6 +68,19 @@ function main() {
   const result = writeZip(walk(staging), out);
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(out)).digest('hex');
 
+  const installerZip = path.join(dist, 'ccu-installer.zip');
+  const installerEntries = [...walk(extensionDir), ...walk(runtimeDir),
+    { name: 'desktop-injector.js', file: path.join(root, 'desktop-injector.js') }];
+  writeZip(installerEntries.map(entry => ({ ...entry, name: 'payload/' + entry.name })), installerZip);
+  const installerHash = crypto.createHash('sha256').update(fs.readFileSync(installerZip)).digest('hex');
+  for (const script of ['install.command', 'uninstall.command', 'install.bat', 'uninstall.bat']) {
+    const source = fs.readFileSync(path.join(root, script), 'utf8');
+    const pinned = source
+      .replace(/releases\/download\/v[0-9.]+\/ccu-installer.zip/, `releases/download/v${version}/ccu-installer.zip`)
+      .replace(/(EXPECTED_SHA256="?)[A-Za-z0-9]+/, `$1${installerHash}`);
+    fs.writeFileSync(path.join(dist, script), pinned, { mode: 0o755 });
+  }
+
   fs.rmSync(staging, { recursive: true, force: true });
 
   console.log(`Built ${path.relative(root, out)} (${result.files} files, ${(result.bytes / 1024).toFixed(0)} KB)`);

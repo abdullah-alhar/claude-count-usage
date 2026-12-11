@@ -1,7 +1,7 @@
 {
 	"manifest_version": 3,
 	"name": "Claude Count Usage",
-	"version": "1.8.2",
+	"version": "2.0.0",
 	"description": "Track your Claude.ai session and weekly usage. Shows usage bars in sidebar and token/cost/cache stats in the chat header. No telemetry. All data stays on your device.",
 	"author": "Abdullah Alhar",
 	"background": {
@@ -26,10 +26,12 @@
 			"js": [
 				"lib/browser-polyfill.min.js",
 				"content-components/localization.js",
+				"lib/redact.js",
 				"content-components/content_utils.js",
 				"content-components/sse_bridge.js",
 				"content-components/electron_reciever.js",
 				"content-components/ui_dataclasses.js",
+				"content-components/usage_chip.js",
 				"content-components/usage_ui.js",
 				"content-components/settings_card.js",
 				"content-components/length_ui.js"
@@ -40,6 +42,7 @@
 				"https://claude.ai/*"
 			],
 			"js": [
+				"lib/redact.js",
 				"injections/sse-watcher.js"
 			],
 			"world": "MAIN",
@@ -70,7 +73,7 @@
 				"injections/sse-watcher.js"
 			],
 			"matches": [
-				"<all_urls>"
+				"https://claude.ai/*"
 			]
 		}
 	],

@@ -127,6 +127,7 @@ function createUsageUISandbox() {
 		isSidebarItemVisible: () => true,
 		console
 	};
+	sandbox.UsageChip = class { render() {} };
 	vm.createContext(sandbox);
 	const locCode = fs.readFileSync(path.join(rootDir, 'content-components', 'localization.js'), 'utf8');
 	vm.runInContext(locCode, sandbox);

@@ -1,7 +1,7 @@
 # Privacy Policy — Claude Count Usage
 
 **Author: Abdullah Alhar**
-**Version: 1.3**
+**Version: 2.0.0**
 
 ---
 
@@ -21,7 +21,7 @@ Claude Count Usage tracks how much of your Claude.ai token quota you have used. 
 All processing happens locally inside the Claude Desktop app. No analytics service is contacted. The only request made outside claude.ai is:
 
 - **Update check (on by default, can be turned off):** a plain `GET https://api.github.com/repos/abdullah-alhar/claude-count-usage/releases/latest` every 12 hours, or when you click *Check for updates now*. If the release ships an update manifest (`latest.json`), the same check also reads it to show the changelog and enable the one-click update. Nothing is sent with these requests — no identifiers, no usage data, no cookies. GitHub sees an ordinary request from your IP address, as with any web page. Turn it off under **Settings → Updates**; the manual button still works.
-- **Installing an update (only when you click *Update now*):** the tracker downloads the release's `ccu-extension.zip` from GitHub, verifies its SHA-256 against the manifest, and writes it to your own user folder. No account data or usage information is included or sent.
+- **Installing an update (only when you click *Update now*):** the tracker downloads the release's `ccu-extension.zip` from GitHub, asks you to confirm the new version, checks the release SHA-256 and verifies the detached Ed25519 signature with the public key included in the installed tracker, and writes it to your own user folder. No account data or usage information is included or sent.
 
 | Data | What happens to it |
 |---|---|
@@ -32,6 +32,10 @@ All processing happens locally inside the Claude Desktop app. No analytics servi
 | Conversation text / AI replies | Read temporarily to count tokens. **Never stored, never sent.** |
 
 ---
+
+## Debug logs
+
+Tracker debug logging and detailed network diagnostics are off by default. You can enable them in Settings. Detailed diagnostics keep redacted request metadata on your device. Request and response bodies, cookies, authorization values, and conversation text are excluded. Copying a diagnostic report places it on your clipboard. Claude Desktop also writes a local startup timing log with redacted details.
 
 ## What the Extension Reads
 

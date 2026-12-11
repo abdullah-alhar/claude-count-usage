@@ -46,7 +46,7 @@ function onSsePartialUsage(listener) {
 // percent. Neither side is more precise than the other; they just round independently.
 //
 function parseSseWindow(win) {
-	if (!win || typeof win.utilization !== 'number' || !win.resets_at) return null;
+	if (!win || !Number.isFinite(win.utilization) || !Number.isFinite(win.resets_at) || win.resets_at <= 0) return null;
 
 	// A window that has actually bound still reports a fraction below one - observed 0.98 alongside
 	// status "exceeded_limit" and surpassed_threshold 1.0 (see injections/usage-sse-watcher.js).
@@ -129,7 +129,8 @@ const networkTrace = {
 };
 
 function recordNetworkEvent(event) {
-	networkTrace.events.push(event);
+	if (localStorage.getItem('claude_usage_debug_net') !== '1') return;
+	networkTrace.events.push(Object.fromEntries(Object.entries(event).map(([key, value]) => [key, redact(value)])));
 	if (networkTrace.events.length > 200) networkTrace.events.shift();
 }
 
@@ -151,7 +152,8 @@ function receiveMainNetwork(batch) {
 	if (Number.isFinite(batch.firstApi)) networkTrace.firstApi = batch.firstApi;
 	let refresh = false;
 	for (const raw of (Array.isArray(batch.events) ? batch.events.slice(-200) : [])) {
-		if (!raw || !Number.isFinite(raw.at) || !['before', 'completed'].includes(raw.stage)) continue;
+		if (!raw || !Number.isFinite(raw.at) || typeof raw.method !== 'string' || typeof raw.path !== 'string' ||
+			(raw.status != null && !Number.isFinite(raw.status)) || !['before', 'completed'].includes(raw.stage)) continue;
 		// Pick fields individually: never stringify incoming messages, requests or headers.
 		const e = { at: raw.at, source: 'main', stage: raw.stage, method: raw.method,
 			path: String(raw.path).split(/[?#]/)[0], context: raw.context, id: raw.id,
@@ -216,7 +218,7 @@ function initSseBridge() {
 	setTimeout(() => window.postMessage({ type: 'claudeUsageTrackerPing' }, window.location.origin), 0);
 	window.addEventListener('message', (event) => {
 		if (event.origin !== window.location.origin) return;
-		if (event.source !== window && event.source?.top !== window) return;
+		if (event.source !== window) return;
 		if (event.data?.type === 'ccuMainNetwork' && event.source === window) {
 			receiveMainNetwork(event.data);
 			return;
@@ -226,7 +228,7 @@ function initSseBridge() {
 			if (stage === 'installed' && event.source === window && event.data.context !== 'iframe') {
 				if (Number.isFinite(event.data.at)) networkTrace.watcherAt = event.data.at;
 				pageDiagnostics.watcherInstalledAt = new Date().toLocaleTimeString();
-				pageDiagnostics.watcherWrappedNativeFetch = nativeFetch;
+				pageDiagnostics.watcherWrappedNativeFetch = typeof nativeFetch === 'boolean' ? nativeFetch : null;
 				Log(`SSE watcher: installed (wrapped native fetch: ${nativeFetch})`);
 			} else if (stage === 'network' && localStorage.getItem('claude_usage_sse_off') !== '1') {
 				const { transport, method, path } = event.data;
@@ -236,12 +238,18 @@ function initSseBridge() {
 			} else if (stage === 'context' && localStorage.getItem('claude_usage_debug_net') === '1') {
 				Log(`SSE watcher: installed via ${event.data.source} at ${event.data.installedState}; frames=${event.data.frames} Worker=${event.data.worker} SharedWorker=${event.data.sharedWorker}`);
 			} else if (stage === 'completion' || stage === 'timeline') {
-				pageDiagnostics.watcherCompletions.push(`${stage} ${status} ${contentType || 'no content type'}`);
+				pageDiagnostics.watcherCompletions.push(`${stage} ${Number(status) || 0} ${redact(contentType) || 'no content type'}`);
 				Log(`SSE watcher: ${stage} response ${status} (${contentType || 'no content type'})`);
 			}
 			return;
 		}
 		if (event.data?.type !== 'claudeUsageTrackerStream') return;
+		const data = event.data;
+		if (['streamOrgId', 'conversationId', 'assistantUuid', 'parentUuid'].some(key =>
+			data[key] != null && typeof data[key] !== 'string')) return;
+		if (['usageOnly', 'isRetry', 'replyCompleted', 'rejected', 'sawNonTextBlock'].some(key =>
+			data[key] != null && typeof data[key] !== 'boolean')) return;
+		if (data.rawAssistantTokens != null && (!Number.isSafeInteger(data.rawAssistantTokens) || data.rawAssistantTokens < 0)) return;
 		pageDiagnostics.streamsReceived++;
 		if (event.data.messageLimit?.windows) pageDiagnostics.streamsWithUsage++;
 

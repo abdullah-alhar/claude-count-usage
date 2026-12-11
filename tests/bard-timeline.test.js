@@ -79,7 +79,7 @@ const fakeWindow = {
 	fetch: async () => fetchResponses.shift()
 };
 const context = vm.createContext({
-	window: fakeWindow,
+	redact: require('../lib/redact.js'), window: fakeWindow,
 	localStorage: { getItem: () => null },
 	Request, URL, Headers, Response, Blob, DecompressionStream, TextDecoder, DataView, Uint8Array,
 	Function, Error, Math, Object, Number, String
@@ -122,14 +122,14 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 		fetch: async () => new Response(null, { status: 204 })
 	};
 	vm.runInNewContext(fs.readFileSync(path.join(rootDir, 'injections', 'sse-watcher.js'), 'utf8'), {
-		window: debugWindow, Request, Headers, URL, TextDecoder, localStorage: { getItem: () => null }
+		redact: require('../lib/redact.js'), window: debugWindow, Request, Headers, URL, TextDecoder, localStorage: { getItem: key => key === 'claude_usage_debug_net' ? '1' : null }
 	});
 	const probe = new Request('https://claude.ai/api/test-send?secret-query', { method: 'POST', body: 'secret-body' });
 	await debugWindow.fetch(probe);
 	await debugWindow.fetch('/api/test-send?other');
-	onPing({ source: debugWindow, data: { type: 'claudeUsageTrackerPing' } });
+	onPing({ source: debugWindow, origin: debugWindow.location.origin, data: { type: 'claudeUsageTrackerPing' } });
 	const paths = events.filter(event => event.stage === 'network');
-	assert(paths.length === 1 && paths[0].path === '/api/test-send' && paths[0].method === 'POST',
+	assert(paths.length === 1 && paths[0].path === '/api/[redacted]' && paths[0].method === 'POST',
 		'startup diagnostics report an unknown API path once for Request and relative URL inputs');
 	assert(!JSON.stringify(events).includes('secret-'), 'diagnostics omit query strings and request bodies');
 
@@ -137,7 +137,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 
 	assert(posted.some(m => m.type === 'claudeUsageTrackerDiag' && m.stage === 'installed'), 'watcher announces itself on install');
 	const before = posted.length;
-	listeners.forEach(fn => fn({ source: fakeWindow, data: { type: 'claudeUsageTrackerPing' } }));
+	listeners.forEach(fn => fn({ source: fakeWindow, origin: fakeWindow.location.origin, data: { type: 'claudeUsageTrackerPing' } }));
 	assert(posted.length === before + 1 && posted.at(-1).stage === 'installed', 'watcher re-announces itself when pinged');
 
 	const stream = Buffer.concat([

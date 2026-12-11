@@ -41,13 +41,15 @@ async function main() {
     ['ccu-extension.zip', manifest.extension],
     ['Mac.installer.zip', manifest.installers.mac],
     ['windows.installer.zip', manifest.installers.windows],
+    ['ccu-extension.zip.sig', null],
+    ...['ccu-installer.zip', 'install.command', 'uninstall.command', 'install.bat', 'uninstall.bat'].map(name => [name, null]),
     ['latest.json', null]
   ]) {
     const file = path.join(dist, name);
     const size = fs.statSync(file).size;
     const sha256 = await updater.sha256File(file);
     const url = `${RELEASE_BASE}/download/${tag}/${name}`;
-    if (metadata) assert.deepEqual(metadata, { url, size, sha256 });
+    if (metadata) assert.deepEqual(metadata, { url, size, sha256, ...(name === 'ccu-extension.zip' ? { signatureUrl: url + '.sig' } : {}) });
     assets.push({ name, browser_download_url: url, size, digest: 'sha256:' + sha256 });
   }
 

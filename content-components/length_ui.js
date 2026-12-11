@@ -5,6 +5,14 @@
 'use strict';
 
 // Length UI actor - handles all conversation-related displays
+function renderStat(element, prefix, value, color, suffix = '') {
+	const span = document.createElement('span');
+	span.textContent = value;
+	if (color) span.style.color = color;
+	element.replaceChildren(prefix, span, suffix);
+	return span;
+}
+
 class LengthUI {
 	constructor() {
 		// State
@@ -152,9 +160,9 @@ class LengthUI {
 		const { length, cost, cached, container } = this.elements.titleArea;
 
 		if (!conversationData) {
-			length.innerHTML = `${localize('length.label')}: <span>${localize('common.na')}</span> ${localize('common.unit_tokens')}`;
-			cost.innerHTML = '';
-			cached.innerHTML = '';
+			renderStat(length, localize('length.label') + ': ', localize('common.na'), null, ' ' + localize('common.unit_tokens'));
+			cost.textContent = '';
+			cached.textContent = '';
 			this.renderTitleContainer();
 			return;
 		}
@@ -162,10 +170,14 @@ class LengthUI {
 		// Length
 		const lengthColor = getSeverityColorForLimit(conversationData.length, CONFIG.WARNING.LENGTH);
 		const lengthLabel = conversationData.lengthIsEstimate ? localize('length.label_estimate') : localize('length.label');
-		const estimateBadge = conversationData.lengthIsEstimate
-			? ' <span class="ut-estimate-badge" title="' + (localize('length.tooltip_length_note') || 'Estimated') + '">~est</span>'
-			: '';
-		length.innerHTML = `${lengthLabel}: <span style="color: ${lengthColor}">${fmtNum(conversationData.length)}</span> ${localize('common.unit_tokens')}${estimateBadge}`;
+		renderStat(length, lengthLabel + ': ', fmtNum(conversationData.length), lengthColor, ' ' + localize('common.unit_tokens'));
+		if (conversationData.lengthIsEstimate) {
+			const badge = document.createElement('span');
+			badge.className = 'ut-estimate-badge';
+			badge.title = localize('length.tooltip_length_note') || 'Estimated';
+			badge.textContent = '~est';
+			length.append(' ', badge);
+		}
 
 		// Update length tooltip based on estimate status
 		const baseTooltip = localize('length.tooltip_length');
@@ -189,19 +201,20 @@ class LengthUI {
 
 		if (usageData?.isSpendingCredits(currentModel)) {
 			const dollars = this.extraUsageDollars(conversationData, currentModel, currentModelVersion);
-			cost.innerHTML = `${localize('length.cost')}: <span style="color: ${costColor}">$${dollars.toFixed(2)}</span>`;
+			renderStat(cost, localize('length.cost') + ': ', '$' + dollars.toFixed(2), costColor);
 		} else {
-			cost.innerHTML = `${localize('length.cost')}: <span style="color: ${costColor}">${fmtNum(weightedCost)}</span> ${localize('common.unit_credits')}`;
+			renderStat(cost, localize('length.cost') + ': ', fmtNum(weightedCost), costColor, ' ' + localize('common.unit_credits'));
 		}
 
 		// Cached
 		if (conversationData.isCurrentlyCached(currentModelVersion)) {
 			this.state.cachedUntilTimestamp = conversationData.conversationIsCachedUntil;
 			const timeInfo = conversationData.getTimeUntilCacheExpires();
-			cached.innerHTML = `${localize('length.cached_prefix')} <span class="ut-cached-time" style="color: ${SUCCESS_GREEN}">${localize('time.m', { m: timeInfo.minutes })}</span>`;
+			const time = renderStat(cached, localize('length.cached_prefix') + ' ', localize('time.m', { m: timeInfo.minutes }), SUCCESS_GREEN);
+			time.className = 'ut-cached-time';
 		} else {
 			this.state.cachedUntilTimestamp = null;
-			cached.innerHTML = '';
+			cached.textContent = '';
 		}
 
 		this.renderTitleContainer();
@@ -221,13 +234,13 @@ class LengthUI {
 
 	renderTitleContainer() {
 		const { length, cost, cached, container } = this.elements.titleArea;
-		container.innerHTML = '';
+		container.textContent = '';
 
 		let elements;
 		if (isMobileView()) {
-			elements = [length, cached].filter(el => el.innerHTML);
+			elements = [length, cached].filter(el => el.textContent);
 		} else {
-			elements = [length, cost, cached].filter(el => el.innerHTML);
+			elements = [length, cost, cached].filter(el => el.textContent);
 		}
 
 		const separator = ' | ';
@@ -236,7 +249,7 @@ class LengthUI {
 			container.appendChild(element);
 			if (index < elements.length - 1) {
 				const sep = document.createElement('span');
-				sep.innerHTML = separator;
+				sep.textContent = separator;
 				container.appendChild(sep);
 			}
 		});
@@ -251,7 +264,7 @@ class LengthUI {
 
 		if (diff <= 0) {
 			this.state.cachedUntilTimestamp = null;
-			this.elements.titleArea.cached.innerHTML = '';
+			this.elements.titleArea.cached.textContent = '';
 			this.renderTitleContainer();
 			return true; // Cache expired
 		}
