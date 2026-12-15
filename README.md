@@ -23,7 +23,7 @@ Created by [Abdullah Alhar](https://github.com/abdullah-alhar).
 
 ## What it does
 
-**Usage chip** — The sidebar chip shows usage and time until reset. Click it for session and weekly rings, local reset times, extra usage when available, refresh, and settings. Select the Usage heading to expand the sidebar bars. Under **Settings → General**, you can move the chip to the header or above the composer. Animations follow your system’s reduced-motion setting.
+**Usage counter** — Session and weekly bars show usage and time until reset. Open the gear to place the counter in the sidebar, header, or chatbox. Use the chevron for local reset times and the refresh button for a new reading.
 
 **Top-bar token stats** — appended below the existing chat heading (the heading itself isn't touched):
 
@@ -40,7 +40,7 @@ Length*: 33,868 tokens  |  Cost: 210 credits  |  Cached for: 60m
 Install [Node.js](https://nodejs.org) if needed, then paste this into Terminal:
 
 ```bash
-/bin/bash -c 'f=$(mktemp "${TMPDIR:-/tmp}/ccu-install.XXXXXX") || exit; cleanup() { rm -f -- "$f"; }; trap cleanup EXIT; curl -fsSL https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.0/install.command -o "$f" && /bin/bash "$f"'
+/bin/bash -c 'f=$(mktemp "${TMPDIR:-/tmp}/ccu-install.XXXXXX") || exit; cleanup() { rm -f -- "$f"; }; trap cleanup EXIT; curl -fsSL https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/install.command -o "$f" && /bin/bash "$f"'
 ```
 
 The installer fetches the extension from GitHub and restarts Claude Desktop after installation.
@@ -54,7 +54,7 @@ Run **uninstall.command** to remove the tracker on macOS. The uninstaller lists 
 Install [Node.js](https://nodejs.org) if needed, then paste this into PowerShell:
 
 ```powershell
-& { $f = Join-Path $env:TEMP ('ccu-install-' + [guid]::NewGuid() + '.bat'); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri 'https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.0/install.bat' -OutFile $f; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue } }
+& { $f = Join-Path $env:TEMP ('ccu-install-' + [guid]::NewGuid() + '.bat'); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri 'https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/install.bat' -OutFile $f; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue } }
 ```
 
 The installer fetches the extension from GitHub and restarts Claude Desktop after installation.
@@ -66,7 +66,7 @@ Run **uninstall.bat** on Windows. It shows the folders to remove, requires `yes`
 
 ### Updating
 
-The tracker checks for releases every 12 hours. To check sooner, open **Settings → Updates → Check for updates now**. **Update now** shows download and installation progress in Claude, asks you to confirm the version, verifies the package’s SHA-256 and Ed25519 signature, and restarts Claude. If the update fails, settings shows the reason and offers a retry. **Download installer manually** opens the separate installer download.
+The tracker checks for releases every 12 hours. To check sooner, open **Settings → Check for updates**. **Update now** shows download and installation progress in Claude, asks you to confirm the version, verifies the package’s SHA-256 and Ed25519 signature, and restarts Claude. If the update fails, settings shows the reason and offers a retry. **Download installer manually** opens the separate installer download.
 
 The tracker lives in your own user folder (`~/Library/Application Support/ClaudeCountUsage` on macOS, `%APPDATA%\ClaudeCountUsage` on Windows), so updates never touch the signed Claude.app bundle and never ask for an admin password.
 

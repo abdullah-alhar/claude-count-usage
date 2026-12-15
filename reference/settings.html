@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>settings</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>body{margin:0;background:#0E0E10;width:400px;height:640px}button{font:inherit;cursor:pointer}</style>
+</head><body>
+<style>
+.w{font-family:Inter,system-ui,sans-serif;color:#ECECEE;box-sizing:border-box}
+.card{background:#1A1A1E;border:1px solid #2C2C32;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px;width:300px;box-sizing:border-box}
+.row{display:grid;grid-template-columns:50px 1fr 34px 58px;gap:8px;align-items:center;font-size:12px}
+.bar{height:6px;border-radius:3px;background:#2C2C32;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px}
+.pk{font-size:10px;font-weight:700;letter-spacing:.06em;color:#FFB08F;background:#3A2218;padding:3px 7px;border-radius:5px;display:inline-flex;gap:5px;align-items:center}
+.pk b{width:6px;height:6px;border-radius:3px;background:#E8875F}
+.ib{width:32px;height:32px;border:none;background:transparent;color:#B4B4BC;border-radius:8px;display:grid;place-items:center}
+.mono{font-family:'JetBrains Mono',monospace;color:#A3A3AD;font-size:11px}
+.sec{font-size:11px;font-weight:600;color:#8E8E98;letter-spacing:.05em}
+.cap{font-size:12px;color:#8E8E98;margin-bottom:8px}
+.btn{height:40px;padding:0 14px;border-radius:10px;border:1px solid #3A3A42;background:transparent;color:#ECECEE;font-size:13px}
+.sw{width:44px;height:26px;border-radius:13px;border:none;background:#5B7FE0;padding:3px;display:flex;justify-content:flex-end}
+.sw.off{background:#3A3A42;justify-content:flex-start}
+.sw span{width:20px;height:20px;border-radius:10px;background:#fff}
+.li{display:flex;justify-content:space-between;align-items:center;padding:0 14px;height:46px;border-bottom:1px solid #2A2A30;font-size:14px}
+.seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.seg button{height:40px;border-radius:10px;border:1px solid #2C2C32;background:#1E1E23;color:#B4B4BC;font-size:12px}
+.seg button[aria-pressed=true]{border:2px solid #7FA3FF;background:#1C2233;color:#ECECEE;font-weight:600}
+</style>
+<div class="w" style="width:400px;height:640px;padding:20px">
+<div style="height:100%;background:#16161A;border:1px solid #2C2C32;border-radius:18px;display:flex;flex-direction:column;overflow:hidden">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:16px 18px 8px"><div><div style="font-size:16px;font-weight:600">Usage settings</div><div style="font-size:11px;color:#8E8E98;margin-top:2px">v2.0.0 · up to date</div></div><button class="ib" aria-label="Close" style="background:#24242A"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
+<div style="padding:8px 18px;display:flex;flex-direction:column;gap:16px;flex:1">
+<div><div class="sec" style="margin-bottom:8px">PLACEMENT (APPLIES INSTANTLY)</div><div class="seg"><button>Header</button><button aria-pressed="true">Sidebar</button><button>Composer</button></div></div>
+<div><div class="sec" style="margin-bottom:8px">SHOW</div><div style="background:#1E1E23;border-radius:12px">
+<div class="li"><span>Session (5h)</span><button role="switch" aria-checked="true" class="sw" aria-label="Session"><span></span></button></div><div class="li"><span>Weekly</span><button role="switch" aria-checked="true" class="sw" aria-label="Weekly"><span></span></button></div><div class="li"><span>PEAK badge</span><button role="switch" aria-checked="true" class="sw" aria-label="Peak"><span></span></button></div><div class="li" style="border:none"><span>Extra usage</span><button role="switch" aria-checked="false" class="sw off" aria-label="Extra"><span></span></button></div></div></div>
+<div><div class="sec" style="margin-bottom:8px">ALERTS</div><div style="background:#1E1E23;border-radius:12px">
+<div class="li"><span>Warn at 80% and 95%</span><button role="switch" aria-checked="true" class="sw" aria-label="Warn"><span></span></button></div><div class="li" style="border:none"><span>Notify when a limit resets</span><button role="switch" aria-checked="true" class="sw" aria-label="Reset"><span></span></button></div></div></div>
+<button class="btn" style="align-self:flex-start;color:#B4B4BC">Advanced: logs, diagnostics &#9656;</button>
+</div>
+<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-top:1px solid #2C2C32"><button class="btn">Check for updates</button><button class="btn" style="background:#ECECEE;color:#141416;font-weight:600;border:none">Done</button></div>
+</div></div>
+</body></html>

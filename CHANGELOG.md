@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+- Session and weekly usage now appear together in the header, sidebar, or inside the chatbox.
+- The compact settings panel lets you switch placements immediately. The chatbox strip adapts to narrower widths.
+
 ## 2.0.0
 
 - Usage opens from a sidebar chip by default. Choose Header chip or Above composer in General settings. The popover shows usage rings and local reset times. Panel and meter animations follow the system reduced-motion preference.

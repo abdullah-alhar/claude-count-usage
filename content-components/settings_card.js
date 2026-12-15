@@ -3,14 +3,7 @@
    localize, localeForIntl, applyLocale, usageUI, isElectron */
 'use strict';
 
-// Settings floating card — opened by the ⚙️ gear button in the sidebar header. Kept short on
-// purpose; explanations live in tooltips rather than on the card.
-//   1. Usage          — manual refresh, visible bars
-//   2. Notifications  — reset notification toggle (+ threshold while it's on)
-//   3. Updates        — version / status line, manual check, automatic check toggle
-//   4. More           — language override, debug logs
-//
-// Everything is backed by message handlers in background.js; this file only renders and relays.
+// Compact settings and the existing advanced diagnostics and update controls.
 
 // Native names are deliberately not localized: people look for their own language by its own name.
 const LANGUAGE_NAMES = {
@@ -57,7 +50,6 @@ class SettingsCard {
 	constructor() {
 		this.isOpen = false;
 		this.elements = null;
-		this.lastPosition = null;
 		this.lastStatus = null;
 		this.updateAction = null;
 		this.updateProgress = null;
@@ -67,76 +59,78 @@ class SettingsCard {
 		}
 		this._onEsc = (e) => { if (e.key === 'Escape') this.close(); };
 		this._onClickOutside = (e) => {
-			if (this.elements && !e.composedPath().includes(this.elements.card)) this.close();
+			if (this.elements && !e.composedPath().includes(this.host) && !e.composedPath().includes(usageUI.chip.host)) this.close();
 		};
-
-		document.addEventListener('ut:toggleSettings', (e) => {
-			if (this.isOpen) {
-				this.close();
-			} else {
-				this.open(e.detail?.position);
-			}
-		});
 	}
 
-	async open(position) {
+	async open() {
 		if (this.isOpen) return;
-		this.isOpen = true;
-
 		if (!this.elements) {
-			this.elements = this.createElement();
 			this.host = document.createElement('div');
-			this.host.className = 'ut-sheet-host';
-			const root = this.host.attachShadow({ mode: 'open' });
-			const css = document.createElement('link');
-			css.rel = 'stylesheet';
-			css.href = browser.runtime.getURL('tracker-styles.css');
-			root.append(css, this.elements.card);
-			document.body.appendChild(this.host);
+			this.host.dataset.ccuSettings = '';
+			// Keep this non-modal so the counter stays clickable while settings are open.
+			this.host.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;background:transparent;z-index:2147483646;width:min(400px,100vw);height:auto;overflow:auto;pointer-events:auto;-webkit-app-region:no-drag';
+			if (this.host.showPopover) this.host.popover = 'manual';
+			const root = CounterView.root(this.host);
+			this.elements = this.createElement();
+			root.append(this.elements.card);
+			this.onWindowResize = () => this.position();
 		}
-
-		this.syncTheme();
-
-		// Position near the gear button
-		const card = this.elements.card;
-		card.style.display = 'flex';
-		if (position) this.lastPosition = position;
-
-		const fitToWindow = () => {
-			const { top = 8, left = 8 } = this.lastPosition || {};
-			card.style.top = `${Math.max(8, Math.min(top, window.innerHeight - card.offsetHeight - 8))}px`;
-			card.style.left = `${Math.max(8, Math.min(left, window.innerWidth - card.offsetWidth - 8))}px`;
-		};
-		fitToWindow();
-		this.sizeObserver = new ResizeObserver(fitToWindow);
-		this.sizeObserver.observe(card);
-		window.addEventListener('resize', fitToWindow);
-		this.onWindowResize = fitToWindow;
-
-		// Load current values
-		this.elements.selectTab(0);
-		this.elements.closeBtn.focus();
+		this.isOpen = true;
+		document.body.append(this.host);
+		if (this.host.popover === 'manual') this.host.showPopover();
+		this.elements.showAdvanced(false);
+		this.syncControls();
+		this.position();
+		window.addEventListener('resize', this.onWindowResize);
+		window.addEventListener('scroll', this.onWindowResize, true);
+		document.addEventListener('ut:counterMoved', this.onWindowResize);
+		document.addEventListener('keydown', this._onEsc);
+		document.addEventListener('mousedown', this._onClickOutside);
+		this.elements.closeBtn.focus({ preventScroll: true });
+		usageUI.chip.content.querySelector('[aria-label="Settings"]').setAttribute('aria-expanded', 'true');
 		await this.loadCurrentState();
+	}
 
-		setTimeout(() => {
-			if (!this.isOpen) return;
-			document.addEventListener('keydown', this._onEsc);
-			document.addEventListener('mousedown', this._onClickOutside);
-		}, 50);
+	position() {
+		if (!this.isOpen) return;
+		const widget = usageUI.chip.view.node.getBoundingClientRect();
+		const obstacles = [usageUI.chip.content.getBoundingClientRect(), ...counterObstacles()];
+		const width = Math.min(400, innerWidth);
+		const clamp = x => Math.max(0, Math.min(x, innerWidth - width));
+		const xs = [widget.right, widget.left - width, widget.right - width, widget.left, 0, innerWidth - width,
+			...obstacles.flatMap(r => [r.right, r.left - width])].map(clamp);
+		// Find a free vertical interval next to the widget. Short windows scroll inside the panel.
+		let best;
+		for (const left of xs) {
+			const blocked = obstacles.filter(r => r.left < left + width && r.right > left && r.bottom > 0)
+				.sort((a, b) => a.top - b.top);
+			let start = 0;
+			for (const rect of [...blocked, { top: innerHeight }]) {
+				const height = Math.min(640, innerHeight - 16, Math.min(rect.top, innerHeight) - start);
+				const top = Math.max(start, Math.min(widget.top - 20, rect.top - height, innerHeight - height));
+				const distance = Math.max(0, widget.left - left - width, left - widget.right) +
+					Math.max(0, widget.top - top - height, top - widget.bottom);
+				const score = height - distance / 4;
+				if (height > 0 && (!best || score > best.score)) best = { left, top, height, score };
+				start = Math.max(start, rect.bottom);
+			}
+		}
+		if (!best) return;
+		Object.assign(this.host.style, { left: best.left + 'px', top: best.top + 'px', maxHeight: best.height + 'px' });
+		this.syncControls();
 	}
 
 	close() {
 		if (!this.isOpen) return;
 		this.isOpen = false;
-		this.sizeObserver.disconnect();
 		window.removeEventListener('resize', this.onWindowResize);
-
-		if (this.elements) {
-			this.elements.card.style.display = 'none';
-		}
-
+		window.removeEventListener('scroll', this.onWindowResize, true);
+		document.removeEventListener('ut:counterMoved', this.onWindowResize);
 		document.removeEventListener('keydown', this._onEsc);
 		document.removeEventListener('mousedown', this._onClickOutside);
+		this.host.remove();
+		usageUI.chip.content.querySelector('[aria-label="Settings"]')?.setAttribute('aria-expanded', 'false');
 	}
 
 	// Throws the card away and builds it again in the current locale, keeping it open in place.
@@ -205,91 +199,95 @@ class SettingsCard {
 
 	// ── Card ─────────────────────────────────────────────────────────────────
 
-	// The card is appended to document.body, but Claude's design tokens (--cds-*) live on
-	// .cds-root inside the app. Tag the card with the same class and copy the current mode
-	// attributes so its glass surface and text colors follow the light/dark theme instead of
-	// falling back to a fixed color. Mirrors getTooltipPortal() in content_utils.js.
-	syncTheme() {
-		const card = this.elements?.card;
-		if (!card) return;
-		const reference = [...document.querySelectorAll('.cds-root')]
-			.find((node) => node !== card);
-		for (const attr of ['data-density', 'data-mode', 'data-platform', 'data-font']) {
-			const value = reference?.getAttribute(attr);
-			if (value) card.setAttribute(attr, value);
-			else card.removeAttribute(attr);
+	syncControls() {
+		const { placement, sidebarDisplay, warn, showPeakBadge } = usageUI.state;
+		for (const button of this.elements.card.querySelectorAll('.seg button')) {
+			button.setAttribute('aria-pressed', String(button.textContent.toLowerCase() === placement));
+		}
+		const states = { Session: sidebarDisplay.session !== false, Weekly: sidebarDisplay.weekly !== false,
+			Peak: showPeakBadge, Extra: !!sidebarDisplay.extraUsage, Warn: warn, Reset: this.resetEnabled };
+		for (const button of this.elements.card.querySelectorAll('[role=switch]')) {
+			const checked = !!states[button.ariaLabel];
+			button.setAttribute('aria-checked', String(checked));
+			button.classList.toggle('off', !checked);
 		}
 	}
 
-	createElement() {
-		const card = this.el('div', 'ut-settings-card cds-root bg-bg-100 text-text-100');
-		card.style.display = 'none';
-		card.setAttribute('role', 'dialog');
-		card.setAttribute('aria-label', localize('settings.title'));
-
-		const header = this.el('div', 'ut-settings-header');
-		const title = this.el('h3', 'ut-settings-title text-text-100', 'Usage Counter');
-		const version = this.el('span', 'ut-settings-version text-text-500');
-		const closeBtn = this.el('button', 'ut-button ut-settings-close text-text-400');
-		closeBtn.type = 'button';
-		closeBtn.setAttribute('aria-label', localize('settings.close'));
-		closeBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-		closeBtn.addEventListener('click', () => this.close());
-		const heading = this.el('div', 'ut-sheet-heading');
-		heading.append(title, version);
-		header.appendChild(heading);
-		header.appendChild(closeBtn);
-		card.appendChild(header);
-
-		const body = this.el('div', 'ut-settings-body');
-
-		const usage = this.createUsageSection();
-		const notifications = this.createNotificationsSection();
-		const updates = this.createUpdatesSection();
-		const more = this.createMoreSection();
-		const tabs = this.el('div', 'ut-sheet-tabs');
-		const tabsLabels = [localize('sheet.general'), localize('sheet.alerts'), localize('sheet.advanced')];
-		const panels = tabsLabels.map(() => this.el('div', 'ut-sheet-panel'));
-		const buttons = panels.map((_, i) => {
-			const button = this.createButton(tabsLabels[i], 'tab', () => selectTab(i));
-			tabs.appendChild(button);
-			return button;
-		});
-		const selectTab = index => panels.forEach((panel, i) => {
-			panel.hidden = index !== i;
-			buttons[i].setAttribute('aria-pressed', String(index === i));
-		});
-		selectTab(0);
-		card.append(tabs, body);
-		body.append(...panels);
-		const placements = this.el('div', 'ut-sheet-placements');
-		const placementButtons = {};
-		const selectPlacement = choice => Object.entries(placementButtons).forEach(([key, button]) =>
-			button.setAttribute('aria-pressed', String(key === choice)));
-		for (const [key, label] of Object.entries({ header: localize('sheet.header'), sidebar: localize('sheet.sidebar'), composer: localize('sheet.composer') })) {
-			const button = this.createButton(label, 'placement', async () => {
-				await browser.storage.local.set({ usagePlacement: key });
-				selectPlacement(key);
-			});
-			placementButtons[key] = button;
-			placements.appendChild(button);
+	async toggle(name, value) {
+		const state = usageUI.state;
+		let save;
+		if (name === 'Reset') {
+			this.resetEnabled = value;
+			save = sendBackgroundMessage({ type: 'setResetNotifEnabled', value });
+		} else if (name === 'Peak') {
+			state.showPeakBadge = value;
+			save = browser.storage.local.set({ showPeakBadge: value });
+		} else if (name === 'Warn') {
+			state.warn = value;
+			save = browser.storage.local.set({ usageWarn: value });
+		} else {
+			const key = name === 'Extra' ? 'extraUsage' : name.toLowerCase();
+			state.sidebarDisplay = { ...state.sidebarDisplay, [key]: value };
+			save = setSidebarDisplayPrefs(state.sidebarDisplay);
 		}
-		const peak = this.createSwitch(localize('sheet.peak'), value => browser.storage.local.set({ showPeakBadge: value }));
-		const extras = this.el('div', 'ut-settings-group');
-		extras.append(peak.row, more.languageRow, more.languageReloadRow);
-		panels[0].append(this.el('h4', 'ut-sheet-label', localize('sheet.placement')), placements,
-			this.el('h4', 'ut-sheet-label', localize('sheet.meters')), usage.checkboxList,
-			this.el('h4', 'ut-sheet-label', localize('sheet.extras')), extras);
-		panels[1].append(notifications.container);
-		panels[2].append(usage.refreshGroup, updates.container, more.container);
-		const footer = this.el('div', 'ut-sheet-footer');
-		footer.append(this.createButton(localize('settings.update_check_now'), 'secondary', () => {
-			selectTab(2);
+		this.syncControls();
+		usageUI.renderAll();
+		await save;
+	}
+
+	createElement() {
+		const card = CounterView.settings();
+		card.style.maxWidth = '100%';
+		card.setAttribute('role', 'dialog');
+		card.setAttribute('aria-label', 'Usage settings');
+		const [head, body, footer] = card.firstElementChild.children;
+		const headerVersion = head.firstElementChild.lastElementChild;
+		headerVersion.textContent = 'v' + (browser.runtime.getManifest?.()?.version || '2.0.1');
+		const closeBtn = head.lastElementChild;
+		closeBtn.onclick = footer.lastElementChild.onclick = () => this.close();
+		for (const button of body.querySelectorAll('.seg button')) {
+			button.onclick = () => {
+				const usagePlacement = button.textContent.toLowerCase();
+				usageUI.state.placement = usagePlacement;
+				usageUI.mountPlacement();
+				browser.storage.local.set({ usagePlacement });
+			};
+		}
+		for (const button of body.querySelectorAll('[role=switch]')) {
+			button.onclick = () => this.toggle(button.ariaLabel, button.getAttribute('aria-checked') !== 'true');
+		}
+
+		const advanced = this.el('div', 'ut-sheet-panel');
+		advanced.style.cssText = 'flex:1;overflow:auto;padding:8px 18px';
+		const back = this.el('button', 'btn', 'Back');
+		advanced.append(back);
+		body.after(advanced);
+		const showAdvanced = show => {
+			body.hidden = show;
+			advanced.hidden = !show;
+			if (!show) return;
+			if (!this.elements.updateCheckBtn) {
+				const updates = this.createUpdatesSection();
+				const more = this.createMoreSection();
+				const usage = this.createUsageSection();
+				Object.assign(this.elements, updates, more, usage);
+				advanced.append(updates.container, usage.refreshGroup, more.container);
+				this.loadAdvancedState();
+				if (this.updateInfo) this.renderUpdateStatus(this.updateInfo.currentVersion, this.updateInfo.status);
+			}
+			advanced.scrollTop = 0;
+		};
+		body.lastElementChild.onclick = () => showAdvanced(true);
+		back.onclick = () => showAdvanced(false);
+		footer.firstElementChild.onclick = () => {
+			showAdvanced(true);
 			this.checkForUpdatesNow();
-		}), this.createButton(localize('sheet.done'), 'done', () => this.close()));
-		card.appendChild(footer);
-		return { card, headerVersion: version, closeBtn, selectTab, selectPlacement, peak: peak.input,
-			...usage, ...notifications, ...updates, ...more };
+		};
+		const css = this.el('link');
+		css.rel = 'stylesheet';
+		css.href = browser.runtime.getURL('tracker-styles.css');
+		advanced.prepend(css);
+		return { card, closeBtn, headerVersion, showAdvanced };
 	}
 
 	// ── 1. Usage & Refresh ───────────────────────────────────────────────────
@@ -349,80 +347,6 @@ class SettingsCard {
 		}
 	}
 
-	async rebuildDisplayToggles() {
-		const checkboxList = this.elements.checkboxList;
-		checkboxList.textContent = '';
-
-		// Get the available limit keys from the usage UI
-		// The usageUI instance exposes availableLimitKeys()
-		const limitKeys = typeof usageUI !== 'undefined' ? usageUI.availableLimitKeys() : ['session', 'weekly', 'extraUsage'];
-		const prefs = await getSidebarDisplayPrefs();
-
-		const labelKeys = {
-			session: 'usage.label_session',
-			weekly: 'usage.label_weekly',
-			sonnetWeekly: 'usage.label_sonnet_weekly',
-			opusWeekly: 'usage.label_opus_weekly',
-			fableWeekly: 'usage.label_fable_weekly',
-			extraUsage: 'usage.label_extra'
-		};
-
-		for (const key of limitKeys) {
-			const label = (labelKeys[key] ? localize(labelKeys[key]) : key).replace(/\s*[:：]\s*$/, '');
-			const { row, input } = this.createSwitch(label, value => setSidebarDisplayPref(key, value));
-			input.checked = isSidebarItemVisible(prefs, key);
-			row.setAttribute('data-meter', key);
-			checkboxList.appendChild(row);
-		}
-	}
-
-	// ── 2. Notifications ─────────────────────────────────────────────────────
-
-	createNotificationsSection() {
-		const { container, group } = this.createSection('settings.section_notifications');
-
-		const { row: toggleRow, input: notifToggle } = this.createSwitch(localize('settings.notif_toggle'), async (checked) => {
-			notifThreshold.disabled = !checked;
-			thresholdRow.style.display = checked ? '' : 'none';
-			try {
-				await sendBackgroundMessage({ type: 'setResetNotifEnabled', value: checked });
-			} catch (e) {
-				await Log('warn', 'Settings: Failed to save reset notification toggle:', e);
-			}
-		});
-		group.appendChild(toggleRow);
-
-		const thresholdRow = this.createRow('ut-settings-row-split');
-		thresholdRow.appendChild(this.el('span', 'ut-settings-row-label text-text-300', localize('settings.notif_threshold')));
-		const inputWrap = this.el('span', 'ut-settings-number-wrap');
-		const notifThreshold = document.createElement('input');
-		notifThreshold.type = 'number';
-		notifThreshold.min = '1';
-		notifThreshold.max = '100';
-		notifThreshold.step = '1';
-		notifThreshold.className = 'ut-settings-input ut-settings-number bg-bg-100 text-text-100 text-xs';
-		notifThreshold.addEventListener('change', () => this.saveNotifThreshold());
-		inputWrap.appendChild(notifThreshold);
-		inputWrap.appendChild(this.el('span', 'text-text-400 text-xs', '%'));
-		thresholdRow.appendChild(inputWrap);
-		group.appendChild(thresholdRow);
-
-		return { container, notifToggle, notifThreshold, notifThresholdRow: thresholdRow };
-	}
-
-	async saveNotifThreshold() {
-		const input = this.elements.notifThreshold;
-		try {
-			await sendBackgroundMessage({ type: 'setResetNotifThreshold', value: input.value });
-			// The background clamps to 1-100; show what was actually stored.
-			input.value = String(await sendBackgroundMessage({ type: 'getResetNotifThreshold' }));
-		} catch (e) {
-			await Log('warn', 'Settings: Failed to save reset notification threshold:', e);
-		}
-	}
-
-	// ── 3. Updates ───────────────────────────────────────────────────────────
-
 	createUpdatesSection() {
 		const { container, group } = this.createSection('settings.section_updates');
 
@@ -457,11 +381,6 @@ class SettingsCard {
 
 	renderUpdateStatus(currentVersion, status) {
 		const { updateInfo, updateCallout, headerVersion } = this.elements;
-		updateInfo.textContent = '';
-		updateCallout.textContent = '';
-		updateCallout.style.display = 'none';
-		this.updateAction = null;
-		this.lastStatus = status;
 		// The version lives in the header; the row itself only says where things stand.
 		headerVersion.textContent = currentVersion ? `v${currentVersion}` : '';
 		headerVersion.title = localize('settings.update_version', { version: currentVersion || '?' });
@@ -479,6 +398,12 @@ class SettingsCard {
 			stateColor = SUCCESS_GREEN;
 		}
 		if (currentVersion && stateText) headerVersion.textContent += ' · ' + stateText;
+		if (!updateInfo) return;
+		updateInfo.textContent = '';
+		updateCallout.textContent = '';
+		updateCallout.style.display = 'none';
+		this.updateAction = null;
+		this.lastStatus = status;
 		const stateLine = this.el('div', 'ut-settings-row-label text-text-300', stateText || localize('settings.update_never'));
 		if (stateColor) stateLine.style.color = stateColor;
 		stateLine.title = status?.checkedAt
@@ -815,22 +740,28 @@ class SettingsCard {
 	// ── State ────────────────────────────────────────────────────────────────
 
 	async loadCurrentState() {
-		const prefs = await browser.storage.local.get(['usagePlacement', 'showPeakBadge']);
-		this.elements.selectPlacement(prefs.usagePlacement || 'sidebar');
-		this.elements.peak.checked = prefs.showPeakBadge !== false;
 		try {
-			const [enabled, threshold] = await Promise.all([
-				sendBackgroundMessage({ type: 'getResetNotifEnabled' }),
-				sendBackgroundMessage({ type: 'getResetNotifThreshold' })
-			]);
-			this.elements.notifToggle.checked = !!enabled;
-			this.elements.notifThreshold.value = String(threshold ?? 100);
-			this.elements.notifThreshold.disabled = !enabled;
-			this.elements.notifThresholdRow.style.display = enabled ? '' : 'none';
+			this.resetEnabled = await sendBackgroundMessage({ type: 'getResetNotifEnabled' });
+			this.syncControls();
 		} catch (e) {
-			await Log('warn', 'Settings: Failed to load notification settings:', e);
+			await Log('warn', 'Settings: Failed to load notifications:', e);
 		}
 
+		try {
+			const info = await sendBackgroundMessage({ type: 'getUpdateStatus' });
+			this.updateInfo = info;
+			if (this.elements.updateAutoToggle) {
+				this.elements.updateAutoToggle.checked = info?.autoCheck !== false;
+			}
+			this.renderUpdateStatus(info?.currentVersion, info?.status);
+		} catch (e) {
+			await Log('warn', 'Settings: Failed to load update status:', e);
+		}
+
+	}
+
+	async loadAdvancedState() {
+		this.elements.updateAutoToggle.checked = this.updateInfo?.autoCheck !== false;
 		try {
 			const override = await sendBackgroundMessage({ type: 'getLanguageOverride' });
 			this.elements.languageSelect.value = override && LANGUAGE_NAMES[override] ? override : '';
@@ -838,17 +769,6 @@ class SettingsCard {
 		} catch (e) {
 			await Log('warn', 'Settings: Failed to load language override:', e);
 		}
-
-		try {
-			const info = await sendBackgroundMessage({ type: 'getUpdateStatus' });
-			this.elements.updateAutoToggle.checked = info?.autoCheck !== false;
-			this.renderUpdateStatus(info?.currentVersion, info?.status);
-		} catch (e) {
-			await Log('warn', 'Settings: Failed to load update status:', e);
-		}
-
-		// Build display toggle checkboxes
-		await this.rebuildDisplayToggles();
 	}
 }
 

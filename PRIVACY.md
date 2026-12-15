@@ -1,7 +1,7 @@
 # Privacy Policy — Claude Count Usage
 
 **Author: Abdullah Alhar**
-**Version: 2.0.0**
+**Version: 2.0.1**
 
 ---
 
@@ -9,7 +9,7 @@
 
 Claude Count Usage tracks how much of your Claude.ai token quota you have used. It shows two things only:
 
-1. **Sidebar usage bars** — Session (5h window) and Weekly percentage with progress bars and reset timers
+1. **Usage bars in the sidebar, header, or chatbox** — Session (5h window) and Weekly percentage with progress bars and reset timers
 2. **Top-bar stats** — Conversation context length in tokens, credit cost of the next message, and cache expiry time
 
 ---
@@ -18,9 +18,11 @@ Claude Count Usage tracks how much of your Claude.ai token quota you have used. 
 
 **Nothing is collected. None of your usage or conversation data ever leaves your device.**
 
-All processing happens locally inside the Claude Desktop app. No analytics service is contacted. The only request made outside claude.ai is:
+All processing happens locally inside the Claude Desktop app. No analytics service is contacted. The tracker also makes the following external requests.
 
-- **Update check (on by default, can be turned off):** a plain `GET https://api.github.com/repos/abdullah-alhar/claude-count-usage/releases/latest` every 12 hours, or when you click *Check for updates now*. If the release ships an update manifest (`latest.json`), the same check also reads it to show the changelog and enable the one-click update. Nothing is sent with these requests — no identifiers, no usage data, no cookies. GitHub sees an ordinary request from your IP address, as with any web page. Turn it off under **Settings → Updates**; the manual button still works.
+- **Fonts** — The counter requests Inter and JetBrains Mono from Google Fonts. Google may receive your IP address and browser request headers. The requests include no usage readings or conversation text.
+
+- **Update check (on by default, can be turned off):** a plain `GET https://api.github.com/repos/abdullah-alhar/claude-count-usage/releases/latest` every 12 hours, or when you click *Check for updates now*. If the release ships an update manifest (`latest.json`), the same check also reads it to show the changelog and enable the one-click update. Nothing is sent with these requests — no identifiers, no usage data, no cookies. GitHub sees an ordinary request from your IP address, as with any web page. Turn it off under **Settings → Advanced**; the manual button still works.
 - **Installing an update (only when you click *Update now*):** the tracker downloads the release's `ccu-extension.zip` from GitHub, asks you to confirm the new version, checks the release SHA-256 and verifies the detached Ed25519 signature with the public key included in the installed tracker, and writes it to your own user folder. No account data or usage information is included or sent.
 
 | Data | What happens to it |

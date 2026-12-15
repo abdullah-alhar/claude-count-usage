@@ -49,6 +49,9 @@ function createFixture(html = fixtureHtml) {
 		setAttribute(key, value) { this.attributes[key] = value; }
 		addEventListener() {}
 		getClientRects() { return [{}]; }
+		getBoundingClientRect() { return {left:0,top:0,right:100,bottom:32}; }
+		get offsetWidth() { return 500; }
+		get offsetHeight() { return 42; }
 		matches(selector) {
 			return selector.split(',').some(part => {
 				const name = part.trim();
@@ -104,7 +107,10 @@ function createFixture(html = fixtureHtml) {
 	document.createElement = tag => new Element(tag);
 	document.body = document.querySelector('body');
 
+	document.dispatchEvent = () => {};
 	const context = vm.createContext({
+		CustomEvent: class {},
+		innerWidth: 1280, innerHeight: 800,
 		document,
 		location: { pathname: '/new' },
 		window: { addEventListener() {} },
@@ -133,13 +139,10 @@ function createFixture(html = fixtureHtml) {
 	const logs = [];
 	context.Log = message => logs.push(message);
 	const ui = vm.runInContext('Object.create(UsageUI.prototype)', context);
-	ui.createHeader = () => {
-		const header = new Element('header');
-		const toggle = new Element('button');
-		header.appendChild(toggle);
-		return { header, toggle };
-	};
-	ui.usageSection = { elements: { container: new Element('div') } };
+	chip.setLayout = layout => { chip.layout = layout; };
+	ui.chip = chip;
+	ui.state = { placement: 'sidebar' };
+	ui.elements = { sidebar: { container: chip.host } };
 
 	return {
 		document, ui, chip, logs,
@@ -159,7 +162,6 @@ function createFixture(html = fixtureHtml) {
 
 async function setup() {
 	const fixture = createFixture();
-	fixture.ui.elements = { sidebar: await fixture.ui.createSidebarElements() };
 	return fixture;
 }
 
@@ -208,24 +210,20 @@ test('falls back after Artifacts when the Plugins nav row is absent', async () =
 });
 
 
-test('sidebar placement mounts a single usage chip beside the disclosure', async () => {
-	const { document, ui } = await setup();
-	ui.state = { placement: 'sidebar' };
-	ui.chip = { host: document.createElement('div') };
+test('sidebar placement mounts the counter itself only once', async () => {
+	const { document, ui, chip } = await setup();
 	ui.mountPlacement();
 	ui.mountPlacement();
-	assert.equal(ui.elements.sidebar.toggle.nextElementSibling, ui.chip.host);
-	assert.equal(document.querySelector('#plugins').nextElementSibling, ui.elements.sidebar.container);
-	assert.ok(ui.elements.sidebar.container.contains(ui.chip.host));
+	assert.equal(document.querySelector('#plugins').nextElementSibling, chip.host);
+	assert.equal(chip.layout, 'sidebar');
+	assert.equal(document.querySelectorAll(widgetSelector).length, 1);
 });
-
 
 test('compact sidebar places Usage after Create and before Recents and footer shortcuts', async () => {
 	const { document, ui } = createFixture(`<body><aside><nav>
 	<div id="new"><a>New chat</a></div><div id="create"><button>Create</button></div>
 	<h2 id="recents">Recents</h2><a>Recent chat</a><div><a>Projects</a></div><a>Search</a>
 	</nav></aside></body>`);
-	ui.elements = { sidebar: await ui.createSidebarElements() };
 	ui.mountSidebar();
 	assert.equal(document.querySelector('#create').nextElementSibling, ui.elements.sidebar.container);
 	assert.equal(ui.elements.sidebar.container.nextElementSibling, document.querySelector('#recents'));
@@ -235,7 +233,8 @@ test('chip moves between conversation toolbar and titleless New chat and follows
 	const { document, chip } = createFixture(`<body><aside><header>Claude</header><textarea></textarea></aside>
 	<main><header id="toolbar"><button data-testid="chat-title-split">Title</button></header></main></body>`);
 	chip.mount('header');
-	assert.equal(chip.host.parentElement, document.querySelector('#toolbar'));
+	assert.equal(chip.host.parentElement, document.body);
+	assert.equal(chip.layout, 'header');
 	document.querySelector('#toolbar').remove();
 	chip.mount('header');
 	assert.equal(chip.host.parentElement, document.body);
@@ -248,13 +247,18 @@ test('chip moves between conversation toolbar and titleless New chat and follows
 	document.querySelector('main').appendChild(form);
 	chip.mount('composer');
 	chip.mount('composer');
-	assert.equal(chip.host.nextElementSibling, form);
-	assert.equal(chip.host.parentElement, form.parentElement);
+	assert.equal(chip.host.parentElement, form);
+	for (const width of [624, 656, 680, 740]) {
+		chip.host.clientWidth = width;
+		chip.mount('composer');
+		assert.equal(chip.layout, 'composer', 'keep the strip at ' + width + 'px');
+	}
+	assert.equal(form.querySelector('textarea').nextElementSibling, chip.host);
 });
 
-test('above composer follows the prompt outside main with Artifacts open', () => {
+test('inside composer follows the prompt outside main with Artifacts open', () => {
 	const { document, chip } = createFixture(`<body><main><aside><textarea></textarea></aside></main>
 	<footer><form id="prompt"><div contenteditable="true"></div></form></footer></body>`);
 	chip.mount('composer');
-	assert.equal(chip.host.nextElementSibling, document.querySelector('#prompt'));
+	assert.equal(chip.host.parentElement, document.querySelector('#prompt'));
 });

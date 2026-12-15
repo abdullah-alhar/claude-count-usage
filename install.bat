@@ -12,8 +12,8 @@ title Claude Count Usage Installer
 ::    and directly patches official Claude Desktop.
 :: =============================================================
 
-set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.0/ccu-installer.zip"
-set "EXPECTED_SHA256=cdb266018df57a04305592d4164a99efe27c083c72124e0212a868eae6d4ab4c"
+set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/ccu-installer.zip"
+set "EXPECTED_SHA256=2d3afceda475264e38dc68e5d747f8021a0fbb22308fb9187a74bd0f36ac57c9"
 
 cls
 echo.

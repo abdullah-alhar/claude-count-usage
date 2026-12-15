@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Usage Counter interaction test</title>
+<style>
+body{margin:0;background:#212121;color:#eee;font:15px system-ui;display:flex;height:100vh}
+aside{width:320px;flex:none;background:#181818;padding:12px;box-sizing:border-box}main{flex:1;min-width:0;display:flex;flex-direction:column}
+header,.typing{display:flex;align-items:center;gap:8px;padding:12px;justify-content:space-between}
+footer{width:min(740px,100%);margin:0 auto}article{flex:1;padding:24px}
+button,textarea{color:#eee;background:#393939;border:none;padding:10px;border-radius:8px}
+form{border-radius:16px;background:#303030;border:1px solid #444;margin-bottom:10px}
+.typing textarea{flex:1;background:none;font:inherit;resize:none}
+footer>button{float:right;margin-bottom:8px}output{display:block;margin-top:18px}
+</style>
+<body><aside><nav><div><button>New chat</button></div><div id="anchor"><button>Plugins</button></div><h2>Recents</h2>First conversation</nav></aside>
+<main><header><button data-testid="chat-title-split">Conversation</button><div><button aria-label="Share">Share</button> <button aria-label="Toggle panel">Toggle panel</button></div></header>
+<article>Conversation content<output>Ready</output></article>
+<footer><form><div class="typing"><button type="button">+</button><textarea placeholder="Write a message…" aria-label="Write your prompt to Claude"></textarea><button type="button">Voice</button></div></form><button type="button" data-testid="model-selector-dropdown">Model picker</button></footer></main>
+<script>
+const output = document.querySelector('output');
+window.onerror = message => output.textContent = message;
+window.onunhandledrejection = e => output.textContent = String(e.reason);
+const CONFIG = {MODELS:[]}, SIDEBAR_DISPLAY_KEY = 'sidebarDisplay', SELECTORS = {MODEL_SELECTOR:'[data-testid="model-selector-dropdown"]'};
+const prefs = {}, listeners = [];
+const browser = {
+ runtime:{getURL: name=>'../../'+name, getManifest:()=>({version:'2.0.1'}),onMessage:{addListener(){}}},
+ storage:{local:{get:async()=>prefs,set:async obj=>{
+   Object.assign(prefs,obj);
+   for (const f of listeners) f(Object.fromEntries(Object.entries(obj).map(([k,newValue])=>[k,{newValue}])),'local');
+ }},onChanged:{addListener:f=>listeners.push(f)}}
+};
+const getSidebarDisplayPrefs = async()=>prefs.sidebarDisplay||{};
+const setSidebarDisplayPrefs = sidebarDisplay=>browser.storage.local.set({sidebarDisplay});
+const Log=async()=>{},onSsePartialUsage=()=>{},localize=key=>key==='settings.update_up_to_date'?'up to date':key;
+const LayoutManager={getAnchor:()=>({sidebar:document.querySelector('aside'),label:'Plugins',insertAfter:document.querySelector('#anchor')})};
+function mountToAnchor(host,anchor){if(anchor.insertAfter.nextElementSibling!==host)anchor.insertAfter.after(host);return true}
+const BLUE_HIGHLIGHT='blue',SUCCESS_GREEN='green',RED_WARNING='red';
+let refreshes=0;
+async function sendBackgroundMessage({type}) {
+ if(type==='refreshUsageData'){output.textContent='Refresh requests: '+ ++refreshes;return {success:true}}
+ if(type==='getResetNotifEnabled')return true;
+ if(type==='getUpdateStatus')return {currentVersion:'2.0.1',status:{latestVersion:'2.0.1'}};
+}
+</script>
+<script src="../../content-components/ui_dataclasses.js"></script>
+<script src="../../content-components/usage_chip.js"></script>
+<script src="../../content-components/usage_ui.js"></script>
+<script src="../../content-components/settings_card.js"></script>
+<script>
+isPeakHours=()=>true;
+usageUI.handleUsageUpdate({subscriptionTier:'claude_free',readingAt:Date.now(),limits:{
+ session:{percentage:16,resetsAt:Date.now()+288*60000},weekly:{percentage:24,resetsAt:Date.now()+828*60000}}});
+</script></body></html>

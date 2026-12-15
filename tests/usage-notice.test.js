@@ -204,7 +204,8 @@ class MockProgressBar {
 function createUISandbox() {
 	const sandbox = {
 		document: mockDocument,
-		window: { innerWidth: 1200, innerHeight: 900 },
+		window: { innerWidth: 1200, innerHeight: 900, addEventListener() {} },
+		ResizeObserver: class { observe() {} },
 		browser: {
 			runtime: { onMessage: { addListener: () => {} } },
 			storage: {
@@ -257,6 +258,7 @@ function createUISandbox() {
 		console
 	};
 
+	sandbox.document.fonts = { ready: Promise.resolve() };
 	sandbox.UsageChip = class { render() {} };
 	vm.createContext(sandbox);
 

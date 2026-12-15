@@ -1,219 +1,361 @@
 'use strict';
 
+// Static handoff markup only. Account data is assigned through DOM properties.
+const CounterView = (() => {
+	const refresh = `<button class="ib" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg></button>`;
+	const gear = `<button class="ib" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M9.5 2h5l.6 2.7 2.1 1.2 2.6-.8 2.5 4.3-2 1.9v2.4l2 1.9-2.5 4.3-2.6-.8-2.1 1.2-.6 2.2h-5l-.6-2.2-2.1-1.2-2.6.8-2.5-4.3 2-1.9v-2.4l-2-1.9 2.5-4.3 2.6.8 2.1-1.2z"></path></svg></button>`;
+	const chevron = `<button class="ib" aria-label="Expand details" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>`;
+	const sidebar = `<div class="card"><div style="display:flex;align-items:center;justify-content:space-between"><div style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600">Usage</span><span class="pk"><b></b>PEAK</span></div><div style="display:flex">${refresh}${gear}${chevron}</div></div><div class="row"><span>Session</span><div class="bar"><i style="width:0%;background:#E8875F"></i></div><b style="color:#E8875F;text-align:right">0%</b><span class="mono">—</span></div><div class="row"><span>Weekly</span><div class="bar"><i style="width:0%;background:#7FA3FF"></i></div><b style="color:#7FA3FF;text-align:right">0%</b><span class="mono">—</span></div></div>`;
+	const composer = `<div style="display:flex;align-items:center;gap:14px;height:44px;padding:0 8px 0 14px;background:#1A1A1E;border:1px solid #2C2C32;border-radius:12px;width:680px;box-sizing:border-box">
+<span class="pk"><b></b>PEAK</span>
+<span style="font-size:12px">Session</span><div class="bar" style="width:90px"><i style="width:0%;background:#E8875F"></i></div><b style="font-size:12px;color:#E8875F">0%</b><span class="mono">—</span>
+<span style="width:1px;height:18px;background:#2C2C32"></span>
+<span style="font-size:12px">Weekly</span><div class="bar" style="width:90px"><i style="width:0%;background:#7FA3FF"></i></div><b style="font-size:12px;color:#7FA3FF">0%</b><span class="mono">—</span>
+<span style="flex:1"></span>${refresh}${gear}</div>`;
+	const header = `<div style="display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 6px 0 14px;background:#1A1A1E;border:1px solid #2C2C32;border-radius:20px">
+<span class="pk"><b></b>PEAK</span><b style="font-size:13px;color:#E8875F">0%</b><span class="mono">—</span><span style="color:#3A3A42">|</span><b style="font-size:13px;color:#7FA3FF">0%</b><span class="mono">—</span>
+${gear}</div>`;
+	const details = `<div style="border-top:1px solid #2C2C32;padding-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
+<div><div class="sec">SESSION RESETS</div><div style="font-size:13px;margin-top:3px">—</div></div>
+<div><div class="sec">WEEKLY RESETS</div><div style="font-size:13px;margin-top:3px">—</div></div></div>
+<div style="background:#221A16;border:1px solid #4A2E22;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.4;color:#F2D6CA">Peak hours: your session drains faster right now.</div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:#8E8E98"><span>—</span><span>—</span></div>`;
+	const settings = `<div class="w" style="width:400px;height:640px;padding:20px">
+<div style="height:100%;background:#16161A;border:1px solid #2C2C32;border-radius:18px;display:flex;flex-direction:column;overflow:hidden">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:16px 18px 8px"><div><div style="font-size:16px;font-weight:600">Usage settings</div><div style="font-size:11px;color:#8E8E98;margin-top:2px">v2.0.1 · up to date</div></div><button class="ib" aria-label="Close" style="background:#24242A"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
+<div style="padding:8px 18px;display:flex;flex-direction:column;gap:16px;flex:1">
+<div><div class="sec" style="margin-bottom:8px">PLACEMENT (APPLIES INSTANTLY)</div><div class="seg"><button>Header</button><button aria-pressed="true">Sidebar</button><button>Composer</button></div></div>
+<div><div class="sec" style="margin-bottom:8px">SHOW</div><div style="background:#1E1E23;border-radius:12px">
+<div class="li"><span>Session (5h)</span><button role="switch" aria-checked="true" class="sw" aria-label="Session"><span></span></button></div><div class="li"><span>Weekly</span><button role="switch" aria-checked="true" class="sw" aria-label="Weekly"><span></span></button></div><div class="li"><span>PEAK badge</span><button role="switch" aria-checked="true" class="sw" aria-label="Peak"><span></span></button></div><div class="li" style="border:none"><span>Extra usage</span><button role="switch" aria-checked="false" class="sw off" aria-label="Extra"><span></span></button></div></div></div>
+<div><div class="sec" style="margin-bottom:8px">ALERTS</div><div style="background:#1E1E23;border-radius:12px">
+<div class="li"><span>Warn at 80% and 95%</span><button role="switch" aria-checked="true" class="sw" aria-label="Warn"><span></span></button></div><div class="li" style="border:none"><span>Notify when a limit resets</span><button role="switch" aria-checked="true" class="sw" aria-label="Reset"><span></span></button></div></div></div>
+<button class="btn" style="align-self:flex-start;color:#B4B4BC">Advanced: logs, diagnostics &#9656;</button>
+</div>
+<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-top:1px solid #2C2C32"><button class="btn">Check for updates</button><button class="btn" style="background:#ECECEE;color:#141416;font-weight:600;border:none">Done</button></div>
+</div></div>`;
+	const styles = `button{font:inherit;cursor:pointer}[hidden]{display:none!important}
+.w{font-family:Inter,system-ui,sans-serif;color:#ECECEE;box-sizing:border-box}
+.card{background:#1A1A1E;border:1px solid #2C2C32;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px;width:300px;box-sizing:border-box}
+.row{display:grid;grid-template-columns:50px 1fr 34px 58px;gap:8px;align-items:center;font-size:12px}
+.bar{height:6px;border-radius:3px;background:#2C2C32;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px}
+.pk{font-size:10px;font-weight:700;letter-spacing:.06em;color:#FFB08F;background:#3A2218;padding:3px 7px;border-radius:5px;display:inline-flex;gap:5px;align-items:center}
+.pk b{width:6px;height:6px;border-radius:3px;background:#E8875F}
+.ib{width:32px;height:32px;border:none;background:transparent;color:#B4B4BC;border-radius:8px;display:grid;place-items:center}
+.mono{font-family:'JetBrains Mono',monospace;color:#A3A3AD;font-size:11px}
+.sec{font-size:11px;font-weight:600;color:#8E8E98;letter-spacing:.05em}
+.cap{font-size:12px;color:#8E8E98;margin-bottom:8px}
+.btn{height:40px;padding:0 14px;border-radius:10px;border:1px solid #3A3A42;background:transparent;color:#ECECEE;font-size:13px}
+.sw{width:44px;height:26px;border-radius:13px;border:none;background:#5B7FE0;padding:3px;display:flex;justify-content:flex-end}
+.sw.off{background:#3A3A42;justify-content:flex-start}
+.sw span{width:20px;height:20px;border-radius:10px;background:#fff}
+.li{display:flex;justify-content:space-between;align-items:center;padding:0 14px;height:46px;border-bottom:1px solid #2A2A30;font-size:14px}
+.seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.seg button{height:40px;border-radius:10px;border:1px solid #2C2C32;background:#1E1E23;color:#B4B4BC;font-size:12px}
+.seg button[aria-pressed=true]{border:2px solid #7FA3FF;background:#1C2233;color:#ECECEE;font-weight:600}
+`;
+	const fonts = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap";
+
+	function root(host) {
+		const shadow = host.attachShadow({ mode: 'open' });
+		const link = document.createElement('link');
+		link.rel = 'stylesheet';
+		link.href = fonts;
+		// Chromium resolves font faces through the document font set.
+		if (!document.querySelector('link[data-ccu-fonts]')) {
+			const registration = link.cloneNode();
+			registration.dataset.ccuFonts = '';
+			document.head.append(registration);
+		}
+		const style = document.createElement('style');
+		style.textContent = styles + `
+			:host{all:initial;display:block;line-height:normal;direction:ltr}
+			:host,.w,.w *{-webkit-app-region:no-drag}
+			button{pointer-events:auto}
+			.ib svg{pointer-events:none}
+			.card{max-width:100%}
+			.live .mono,.live .pk{white-space:nowrap}
+			.live .ib{flex:none}
+			.live .row{grid-template-columns:50px minmax(12px,1fr) 34px 58px}
+			.live .bar{min-width:12px}
+			.live .card{width:300px}
+			.live .details{margin-top:6px}
+			.live.composer{width:min(100%,680px);min-width:0;container-type:inline-size}
+			.composer .strip{max-width:100%;gap:clamp(4px,7cqw - 33.6px,14px)!important}
+			.composer .strip .bar{flex:1 1 90px;max-width:90px}
+			.composer .strip .mono,.composer .strip .pk,.composer .strip b{flex:none}
+			@container (max-width:480px){
+				.composer .strip{display:grid!important;grid-template-columns:50px minmax(12px,1fr) 34px 58px;align-items:center;height:auto!important;padding:6px 10px!important;gap:6px!important}
+				.composer .strip .bar{width:100%!important;max-width:none}
+				.composer .strip .pk{grid-area:1/1/2/3;justify-self:start}
+				.composer .strip .ib{grid-row:1;grid-column:3/5;justify-self:end}
+				.composer .strip [aria-label="Refresh"]{margin-right:64px}
+				.composer .strip [aria-label="Settings"]{margin-right:32px}
+				.composer .strip>span:nth-child(6),.composer .strip>span:nth-child(11){display:none}
+			}
+			.live [role=status]:empty{display:none}
+		`;
+		shadow.append(link, style);
+		return shadow;
+	}
+
+	function fragment(markup) {
+		const template = document.createElement('template');
+		template.innerHTML = markup;
+		return template.content;
+	}
+
+	function strip(placement, interactive) {
+		const node = fragment({ sidebar, composer, header }[placement]).firstElementChild;
+		const values = [...node.querySelectorAll('b[style]')];
+		// The compact illustrations omit actions required in all live placements.
+		if (interactive && placement !== 'sidebar') {
+			if (placement === 'header') {
+				node.querySelector('button').before(fragment(refresh));
+				const bars = fragment(composer).querySelectorAll('.bar');
+				values.forEach((value, i) => {
+					bars[i].style.width = '50px';
+					value.before(bars[i]);
+				});
+			}
+			node.append(fragment(chevron));
+		}
+		for (const button of node.querySelectorAll('button')) button.type = 'button';
+		const times = node.querySelectorAll('.mono');
+		const fills = node.querySelectorAll('.bar i');
+		const rows = node.querySelectorAll('.row');
+		const badge = node.querySelector('.pk');
+		const disclosure = node.querySelector('[aria-expanded]');
+		const detail = fragment(details);
+		const [resets, peakNote, footer] = detail.children;
+		const panel = placement === 'sidebar' ? node : document.createElement('div');
+		if (panel !== node) panel.className = 'card details';
+		const fields = values.map((value, i) => {
+			const bar = fills[i]?.parentElement;
+			const group = rows[i] ? [rows[i]] : [placement === 'composer' && bar.previousElementSibling, bar, value, times[i]].filter(Boolean);
+			return { value, group, fill: fills[i], time: times[i], reset: resets.children[i] };
+		});
+		const divider = [...node.children].find(el => el.textContent === '|' || el.style.width === '1px');
+
+		function update({ meters, peak, expanded, stamp, plan }) {
+			badge.hidden = !peak;
+			peakNote.hidden = !peak;
+			fields.forEach(({ value, group, fill, time, reset }, i) => {
+				const meter = meters[i];
+				for (const el of group) el.hidden = !meter.visible;
+				reset.hidden = !meter.visible;
+				value.textContent = meter.percent == null ? '—' : Math.round(meter.percent) + '%';
+				value.setAttribute('aria-label', (i ? 'Weekly ' : 'Session ') + value.textContent);
+				if (fill) fill.style.width = Math.min(100, Math.max(0, meter.percent || 0)) + '%';
+				time.textContent = meter.time;
+				reset.lastElementChild.textContent = meter.reset;
+			});
+			if (divider) divider.hidden = !meters.every(m => m.visible);
+			resets.hidden = !meters.some(m => m.visible);
+			footer.firstElementChild.textContent = stamp;
+			footer.lastElementChild.textContent = plan;
+			disclosure?.setAttribute('aria-expanded', String(expanded));
+			if (expanded && !resets.parentElement) panel.append(detail);
+			if (!expanded && resets.parentElement) detail.append(resets, peakNote, footer);
+			if (panel !== node) panel.hidden = !expanded;
+		}
+		return { node, panel, update };
+	}
+
+	return { root, strip, settings: () => fragment(settings).firstElementChild };
+})();
+
+function counterObstacles() {
+	const selectors = [SELECTORS.MODEL_SELECTOR, '[data-testid*="share" i]', '[data-testid*="panel" i] button',
+		'button[data-testid*="panel" i]', '[aria-label*="share" i]', '[aria-label*="panel" i]',
+		'[aria-label^="Model:" i]', '[role="toolbar"][aria-label="Page tools"] :is(button,a)', 'header button', '[role="banner"] button', '[data-testid="chat-header"] button'];
+	return [...document.querySelectorAll(selectors.join(','))]
+		.filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
+		.map(el => el.getBoundingClientRect());
+}
+
+function counterIntersects(a, b) {
+	return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
 class UsageChip {
 	constructor(ui) {
 		this.ui = ui;
 		this.host = document.createElement('div');
-		this.host.className = 'ut-chip-host';
-		const shadow = this.host.attachShadow({ mode: 'open' });
-		const css = document.createElement('link');
-		css.rel = 'stylesheet';
-		css.href = browser.runtime.getURL('tracker-styles.css');
-		shadow.append(css);
-		this.button = this.element('button', 'ccu-chip');
-		this.button.type = 'button';
-		this.button.setAttribute('aria-expanded', 'false');
-		this.button.setAttribute('aria-controls', 'usage-details');
-		this.button.setAttribute('aria-label', localize('sheet.details'));
-		this.icon = this.element('span', 'ccu-chip-rings');
-		this.caption = this.element('span');
-		this.button.append(this.icon, this.caption);
-		this.panel = this.element('section', 'ccu-popover');
-		this.panel.id = 'usage-details';
-		this.panel.popover = 'auto';
-		this.panel.setAttribute('aria-label', localize('sheet.details'));
-		shadow.append(this.button, this.panel);
-		const header = this.element('header');
-		this.peak = this.element('span', 'ccu-peak', localize('usage.peak'));
-		const refresh = this.element('button', 'ccu-action', '↻');
-		refresh.setAttribute('aria-label', localize('settings.refresh'));
-		refresh.onclick = async () => {
-			refresh.disabled = true;
-			try {
-				const result = await sendBackgroundMessage({ type: 'refreshUsageData' });
-				if (!result?.success) this.status.textContent = localize('settings.refresh_error');
-			} catch { this.status.textContent = localize('settings.refresh_error'); }
-			finally { refresh.disabled = false; }
-		};
-		const settings = this.element('button', 'ccu-action', '⚙');
-		settings.setAttribute('aria-label', localize('settings.title'));
-		settings.onclick = () => {
-			this.panel.hidePopover();
-			const { top, left } = this.button.getBoundingClientRect();
-			document.dispatchEvent(new CustomEvent('ut:toggleSettings', { detail: { position: { top, left } } }));
-		};
-		header.append(this.element('strong', '', localize('sheet.details')), this.peak, refresh, settings);
-		this.grid = this.element('div', 'ccu-grid');
-		this.extra = this.element('div', 'ccu-extra');
-		this.status = this.element('span');
-		this.plan = this.element('span');
-		const footer = this.element('footer');
-		footer.append(this.status, this.plan);
-		this.panel.append(header, this.grid, this.extra, footer);
-		this.button.popoverTargetElement = this.panel;
-		this.button.onclick = event => {
-			event.preventDefault();
-			if (this.panel.matches(':popover-open')) this.panel.hidePopover();
-			else {
-				this.panel.showPopover();
-				this.render();
-				this.position();
+		this.host.dataset.ccuCounter = '';
+		const root = CounterView.root(this.host);
+		this.content = document.createElement('div');
+		this.content.className = 'w live';
+		this.content.style.maxWidth = '100%';
+		this.status = document.createElement('div');
+		this.status.className = 'sec';
+		this.status.setAttribute('role', 'status');
+		root.append(this.content);
+		this.content.addEventListener('click', e => {
+			const button = e.target.closest('button');
+			if (button) {
+				e.preventDefault();
+				e.stopPropagation();
 			}
-		};
-		this.panel.addEventListener('toggle', () => {
-			this.button.setAttribute('aria-expanded', String(this.panel.matches(':popover-open')));
+			const action = button?.getAttribute('aria-label');
+			if (action === 'Settings') {
+				if (settingsCard.isOpen) settingsCard.close();
+				else settingsCard.open().catch(error => {
+					settingsCard.close();
+					this.status.textContent = 'Could not open usage settings.';
+					Log('warn', 'Usage settings failed to open:', error);
+				});
+			} else if (action === 'Refresh') {
+				this.refresh(button);
+			} else if (button?.hasAttribute('aria-expanded') || (!button && this.layout === 'header' && this.view.node.contains(e.target))) {
+				ui.setCollapsed(!ui.state.collapsed);
+			}
 		});
-		window.addEventListener('resize', () => this.position());
-		window.addEventListener('scroll', () => this.position(), true);
 	}
 
-	element(tag, className = '', text = '') {
-		const el = document.createElement(tag);
-		el.className = className;
-		el.textContent = text;
-		return el;
+	async refresh(button) {
+		button.disabled = true;
+		this.status.textContent = this.warning || '';
+		try {
+			const result = await sendBackgroundMessage({ type: 'refreshUsageData' });
+			if (!result?.success || result.isLoadError) this.status.textContent = localize('settings.refresh_error');
+		} catch {
+			this.status.textContent = localize('settings.refresh_error');
+		} finally {
+			button.disabled = false;
+		}
 	}
 
-	ring(percent, color, small = false) {
-		const ns = 'http://www.w3.org/2000/svg';
-		const size = small ? 24 : 84;
-		const radius = small ? 10 : 34;
-		const ring = document.createElementNS(ns, 'svg');
-		ring.setAttribute('class', 'ccu-ring');
-		ring.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
-		ring.setAttribute('aria-hidden', String(small));
-		if (!small) ring.setAttribute('aria-label', percent == null ? '—' : Math.round(percent) + '%');
-		for (const foreground of [false, true]) {
-			const arc = document.createElementNS(ns, 'circle');
-			arc.setAttribute('cx', size / 2);
-			arc.setAttribute('cy', size / 2);
-			arc.setAttribute('r', radius);
-			arc.setAttribute('fill', 'none');
-			arc.setAttribute('stroke', foreground ? color : '#2c2c32');
-			arc.setAttribute('stroke-width', small ? 2.5 : 8);
-			if (foreground) {
-				arc.setAttribute('class', 'ccu-arc');
-				arc.setAttribute('pathLength', 100);
-				arc.setAttribute('stroke-dasharray', '100 100');
-				arc.setAttribute('stroke-dashoffset', 100 - Math.min(100, Math.max(0, percent || 0)));
-				arc.setAttribute('stroke-linecap', 'round');
-				arc.setAttribute('transform', 'rotate(-90 ' + size/2 + ' ' + size/2 + ')');
-				if (!percent) arc.setAttribute('stroke-opacity', 0);
+	setLayout(layout) {
+		if (layout === this.layout) return;
+		this.layout = layout;
+		this.view = CounterView.strip(layout, true);
+		const { node, panel } = this.view;
+		this.content.classList.toggle('composer', layout === 'composer');
+		if (layout === 'composer') node.classList.add('strip');
+		this.content.replaceChildren(node);
+		if (panel !== node) this.content.append(panel);
+		this.extra = document.createElement('div');
+		this.extra.className = 'mono';
+		this.content.append(this.extra, this.status);
+		if (this.ui.replyWarning) this.content.prepend(this.ui.replyWarning);
+		this.render();
+	}
+
+	render() {
+		if (!this.view) return;
+		const { usageData: data, sidebarDisplay: prefs, showPeakBadge, collapsed, currentModel } = this.ui.state;
+		const now = Date.now();
+		const clock = (date, weekly) => new Date(date).toLocaleTimeString('en-US', {
+			hour: '2-digit', minute: '2-digit', ...(weekly ? { weekday: 'short' } : {})
+		});
+		const meters = FREE_PLAN_WINDOWS.map(key => {
+			const limit = data?.limits[key];
+			const waiting = isFreeWindowWaiting(data, limit);
+			const percent = waiting || !Number.isFinite(limit?.percentage) ? null : limit.percentage;
+			const minutes = Math.ceil((limit?.resetsAt - now) / 60000);
+			const hours = Math.floor(minutes / 60);
+			const time = minutes > 0 ? (hours >= 24 ? Math.floor(hours / 24) + 'd ' + hours % 24 + 'h' :
+				hours + 'h ' + minutes % 60 + 'm') : '—';
+			const reset = waiting ? localize('usage.starts_next_message') : minutes > 0 ? clock(limit.resetsAt, key === 'weekly') : '—';
+			return { visible: prefs[key] !== false, percent, time, reset };
+		});
+		const peak = showPeakBadge && meters[0].percent != null && isPeakHours() && !data.isSpendingCredits(currentModel);
+		const stamp = data?.loadError ? localize('settings.refresh_error') : data?.readingAt ?
+			(data.retainedReading ? 'Retained reading' : 'Last reading') + ' · ' + clock(data.readingAt) : localize('sheet.waiting');
+		const plan = (data?.subscriptionTier || '').replace(/^claude_/, '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+		const model = { meters, peak, expanded: !collapsed, stamp, plan };
+		const key = JSON.stringify(model);
+		if (this.lastView !== this.view || this.lastKey !== key) {
+			this.view.update(model);
+			this.lastKey = key;
+			this.lastView = this.view;
+		}
+		const warnings = meters.flatMap((meter, i) => {
+			if (!this.ui.state.warn || !meter.visible || meter.percent < 80) return [];
+			return [(i ? 'Weekly' : 'Session') + (meter.percent >= 95 ? ' usage reached 95%' : ' usage reached 80%')];
+		});
+		const warning = warnings.join(' · ');
+		if (warning !== this.warning) {
+			this.warning = warning;
+			this.status.textContent = warning;
+		}
+		this.extra.hidden = !prefs.extraUsage || !data?.hasExtraUsageConfigured();
+		if (!this.extra.hidden) this.extra.textContent = 'Extra usage · $' + (data.extraUsage.usedCredits / 100).toFixed(2);
+	}
+
+	// Stay outside the editable subtree. Claude nests the typing row in a
+	// rounded surface, with the model selector in a separate row below it.
+	composerSlot(editor) {
+		if (!editor) return null;
+		const boundary = editor.closest('form, fieldset, [data-testid="composer"], [data-testid="chat-input-container"]');
+		let parent = boundary;
+		for (let el = editor.parentElement; el && el !== document.body; el = el.parentElement) {
+			if (el.matches('main, footer, [role="main"]')) break;
+			const style = getComputedStyle(el);
+			const column = !style.display?.includes('flex') || style.flexDirection === 'column';
+			if (column && !el.isContentEditable && (parseFloat(style.borderRadius) >= 10 ||
+				el.matches('[data-testid="chat-input-container"], [data-testid="composer"], .flex.flex-col.gap-3'))) {
+				parent = el;
+				break;
 			}
-			ring.append(arc);
+			if (el === boundary) break;
 		}
-		if (!small) {
-			const label = document.createElementNS(ns, 'text');
-			label.setAttribute('x', 42);
-			label.setAttribute('y', 48);
-			label.setAttribute('text-anchor', 'middle');
-			label.textContent = percent == null ? '—' : Math.round(percent) + '%';
-			ring.append(label);
-		}
-		return ring;
-	}
-
-	position() {
-		if (!this.panel.matches(':popover-open')) return;
-		const rect = this.button.getBoundingClientRect();
-		const { offsetWidth: width, offsetHeight: height } = this.panel;
-		this.panel.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
-		const top = rect.bottom + height + 14 <= window.innerHeight ? rect.bottom + 14 : rect.top - height - 10;
-		this.panel.style.top = Math.max(8, Math.min(top, window.innerHeight - height - 8)) + 'px';
+		if (!parent || parent === editor || parent.isContentEditable) parent = editor.parentElement;
+		if (!parent || parent.isContentEditable) return null;
+		const picker = parent.querySelector(SELECTORS.MODEL_SELECTOR + ', [aria-label^="Model:" i]');
+		let row = picker;
+		while (row && row.parentElement !== parent) row = row.parentElement;
+		return { parent, before: row && !row.contains(editor) ? row : null };
 	}
 
 	mount(placement) {
 		const main = document.querySelector('main, [role="main"]') || document;
 		const visible = (root, selector) => [...root.querySelectorAll(selector)].find(node =>
-			node.getClientRects().length && getComputedStyle(node).visibility === 'visible' && !node.closest('aside, nav, [role="navigation"], [hidden], [inert], [aria-hidden="true"]'));
-		let parent;
+			node.getClientRects().length && getComputedStyle(node).visibility === 'visible' &&
+			!node.closest('aside, nav, [role="navigation"], [hidden], [inert], [aria-hidden="true"]'));
 		let before = null;
-		let style;
+		let parent;
 		if (placement === 'composer') {
-			// The compact chat footer can be a sibling of main in split view.
-			const prompt = '[data-testid="chat-input"], [aria-label="Write your prompt to Claude"], .ProseMirror';
-			const editor = visible(document, prompt) || visible(main, 'textarea, [contenteditable="true"]') ||
-				visible(document, 'textarea, [contenteditable="true"]');
-			before = editor?.closest('form') || editor?.closest('fieldset, [data-testid="chat-input-container"], [data-testid="composer"]') ||
-				editor?.closest('[data-testid="chat-input"]') || editor;
-			parent = before?.parentElement;
-			if (!parent) {
-				// Claude mounts the editor asynchronously during navigation. Retry on the next layout change.
-				return this.mount('header');
+			const editor = visible(document, '.ProseMirror, [aria-label="Write your prompt to Claude"], [data-testid="chat-input"][contenteditable="true"]') ||
+				visible(main, 'textarea, [contenteditable="true"]') || visible(document, 'textarea, [contenteditable="true"], [data-testid="chat-input"]');
+			const slot = this.composerSlot(editor);
+			if (!slot) return this.mount('header');
+			({ parent, before } = slot);
+		}
+		const host = this.host;
+		host.style.cssText = placement === 'composer' ?
+			'display:flex;justify-content:center;flex:none;width:100%;margin-block:6px;grid-column:1/-1;max-width:100%;min-width:0' :
+			'position:fixed;inset-block-start:8px;inset-inline-end:56px;z-index:1000;width:max-content;-webkit-app-region:no-drag;pointer-events:auto';
+		// A fixed pill is out of flow so it cannot squeeze Share or the title off screen.
+		if (placement === 'header') parent = document.body;
+		if (host.parentElement !== parent || (placement === 'composer' && host.nextElementSibling !== before)) {
+			parent.insertBefore(host, before);
+		}
+		if (placement === 'composer') {
+			this.setLayout('composer');
+			return;
+		}
+		this.setLayout(innerWidth >= 560 ? 'header' : 'sidebar');
+		const obstacles = counterObstacles();
+		const toolbar = visible(document, '[role="toolbar"][aria-label="Page tools"], [data-testid="chat-header"]') ||
+			visible(main, 'header, [role="banner"]');
+		const bounds = toolbar?.getBoundingClientRect();
+		const left = Math.max(0, bounds?.left || 0);
+		const right = Math.min(innerWidth, bounds?.right || innerWidth);
+		const width = host.offsetWidth;
+		const height = host.offsetHeight;
+		const positions = [right - width - 8, ...obstacles.map(r => r.left - width - 8), left + 8];
+		const tops = [Math.max(0, bounds?.top || 0) + 4, bounds?.bottom || 8, ...obstacles.map(r => r.bottom + 4)];
+		for (const top of tops) {
+			for (const x of positions) {
+				if (x < 0 || x + width > innerWidth || top + height > innerHeight) continue;
+				if (top === tops[0] && x < left) continue;
+				if (obstacles.some(r => counterIntersects({ left: x, top, right: x + width, bottom: top + height }, r))) continue;
+				host.style.left = x + 'px';
+				host.style.top = top + 'px';
+				return;
 			}
-			style = 'display:flex;justify-content:flex-end;flex:none;margin-block-end:6px';
-		} else {
-			const title = visible(document, '[data-testid="chat-title-split"]');
-			parent = title?.closest('header, [role="banner"], [data-testid="chat-header"]') ||
-				title?.closest('.flex-1')?.parentElement || visible(document, '[data-testid="chat-header"]');
-			if (!parent && /\/chat\//.test(location.pathname)) parent = visible(main, 'header, [role="banner"]');
-			// New chat has no conversation toolbar. Reserve the rightmost control slot for Claude.
-			style = parent ? 'display:flex;width:max-content;flex:none;align-self:center;margin-inline-start:auto' :
-				'position:fixed;inset-block-start:8px;inset-inline-end:56px;z-index:1000;width:max-content';
-			parent ||= document.body;
 		}
-		this.host.style.cssText = style;
-		if (this.host.parentElement !== parent || (before && this.host.nextElementSibling !== before)) {
-			parent.insertBefore(this.host, before);
-		}
-	}
-
-	render() {
-		const { usageData: data, sidebarDisplay: prefs } = this.ui.state;
-		const visible = key => isSidebarItemVisible(prefs, key);
-		const limits = (data?.getActiveLimits() || []).filter(l => visible(l.key));
-		if (data?.subscriptionTier === 'claude_free' && !data.loadError) {
-			for (const key of FREE_PLAN_WINDOWS) {
-				if (visible(key) && !limits.some(l => l.key === key)) limits.push({ key });
-			}
-		}
-		const meters = limits.map(limit => {
-			const waiting = isFreeWindowWaiting(data, limit);
-			const percent = waiting || !Number.isFinite(limit.percentage) ? null : limit.percentage;
-			const remaining = waiting ? '' : this.ui.usageSection.formatResetTime(limit.resetsAt).replace(/^⏱\s*/, '');
-			const label = this.ui.usageSection.getLimitLabel(limit.key).replace(/[:：]\s*$/, '');
-			const when = remaining && limit.resetsAt > Date.now() ? new Date(limit.resetsAt).toLocaleTimeString(localeForIntl(), {
-				hour: '2-digit', minute: '2-digit', ...(limit.key === 'session' ? {} : { weekday: 'short' })
-			}) : '';
-			return { key: limit.key, label, percent, remaining, detail: waiting ? localize('usage.starts_next_message') : [remaining, when].filter(Boolean).join(' · '),
-				color: limit.key === 'session' ? '#E8875F' : '#7FA3FF' };
-		});
-		const main = meters.find(m => m.key === 'session') || meters[0];
-		const caption = main?.percent != null ? [Math.round(main.percent) + '%', main.remaining].filter(Boolean).join(' · ') : localize('usage.header');
-		if (this.caption.textContent !== caption) this.caption.textContent = caption;
-		const chipMeters = meters.filter(m => FREE_PLAN_WINDOWS.includes(m.key));
-		const iconKey = JSON.stringify(chipMeters.map(m => [m.key, m.percent]));
-		if (this.iconKey !== iconKey) {
-			this.iconKey = iconKey;
-			this.icon.replaceChildren(...chipMeters.map(m => this.ring(m.percent, m.color, true)));
-		}
-		this.button.setAttribute('aria-label', localize('sheet.details') + ' · ' + caption);
-		if (!this.panel.matches(':popover-open')) return;
-		const gridKey = JSON.stringify(meters);
-		if (this.gridKey !== gridKey) {
-			this.gridKey = gridKey;
-			this.grid.replaceChildren(...meters.map(m => {
-				const card = this.element('div', 'ccu-meter');
-				card.append(this.ring(m.percent, m.color), this.element('strong', '', m.label), this.element('small', '', m.detail));
-				return card;
-			}));
-		}
-		this.peak.hidden = this.ui.elements.sidebar.peakIndicator.style.display === 'none';
-		const extra = data?.hasExtraUsageConfigured() && visible('extraUsage');
-		this.extra.hidden = !extra;
-		if (extra) {
-			const total = data.getExtraUsageEffectiveTotal();
-			const used = data.extraUsage.usedCredits;
-			const bar = this.element('progress');
-			bar.max = Math.max(1, total);
-			bar.value = used;
-			this.extra.replaceChildren(this.element('span', '', this.ui.usageSection.getLimitLabel('extraUsage')),
-				this.element('span', '', new Intl.NumberFormat(localeForIntl(), { style: 'currency', currency: 'USD' }).format(used / 100)), bar);
-		}
-		const stamp = data?.readingAt && new Date(data.readingAt).toLocaleTimeString(localeForIntl(), { hour: '2-digit', minute: '2-digit' });
-		this.status.textContent = data?.loadError ? localize('settings.refresh_error') : stamp
-			? localize(data.retainedReading ? 'sheet.retained' : 'sheet.updated') + ' · ' + stamp : localize('sheet.waiting');
-		this.plan.textContent = data?.subscriptionTier?.replace(/^claude_/, '').replace(/_/g, ' ') || '';
-		this.position();
 	}
 }

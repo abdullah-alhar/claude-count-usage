@@ -21,8 +21,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.0/ccu-installer.zip"
-EXPECTED_SHA256="cdb266018df57a04305592d4164a99efe27c083c72124e0212a868eae6d4ab4c"
+GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/ccu-installer.zip"
+EXPECTED_SHA256="2d3afceda475264e38dc68e5d747f8021a0fbb22308fb9187a74bd0f36ac57c9"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
 log()  { echo -e "${GREEN}✅  $1${NC}"; }

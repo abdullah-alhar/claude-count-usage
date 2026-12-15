@@ -325,15 +325,7 @@ class UsageUI {
 			sidebarDisplay: {},
 		};
 
-		// Element references
-		this.elements = {
-			sidebar: null,
-			tooltips: null,
-		};
-
-		// Sub-component
-		this.usageSection = null;
-
+		this.elements = {};
 		this.uiReady = false;
 		this.pendingUpdate = null;
 
@@ -366,6 +358,7 @@ class UsageUI {
 		browser.storage.onChanged.addListener((changes, area) => {
 			if (area !== 'local') return;
 
+			if (changes.usageWarn) this.state.warn = changes.usageWarn.newValue !== false;
 			if (changes.usagePlacement) {
 				this.state.placement = changes.usagePlacement.newValue || 'sidebar';
 				if (this.uiReady) this.mountPlacement();
@@ -383,7 +376,7 @@ class UsageUI {
 
 			if (changes[SIDEBAR_DISPLAY_KEY] && this.uiReady) {
 				this.state.sidebarDisplay = changes[SIDEBAR_DISPLAY_KEY].newValue || {};
-				this.applySidebarDisplay();
+				this.renderAll();
 			}
 		});
 	}
@@ -396,21 +389,15 @@ class UsageUI {
 			await sleep(100);
 		}
 
-		const stored = await browser.storage.local.get(['usageSectionCollapsed', 'usagePlacement', 'showPeakBadge']);
+		const stored = await browser.storage.local.get(['usageSectionCollapsed', 'usagePlacement', 'showPeakBadge', 'usageWarn']);
 		this.state.placement = stored.usagePlacement || 'sidebar';
 		this.state.showPeakBadge = stored.showPeakBadge !== false;
 		this.state.collapsed = stored.usageSectionCollapsed !== false;
 		this.state.sidebarDisplay = await getSidebarDisplayPrefs();
 
-		this.usageSection = new UsageSection();
-		this.elements.sidebar = await this.createSidebarElements();
-		this.elements.tooltips = this.createTooltips();
-		this.attachTooltips();
-		this.setCollapsed(this.state.collapsed, false);
-		this.applySidebarDisplay();
-
+		this.state.warn = stored.usageWarn !== false;
 		this.chip = new UsageChip(this);
-		this.chip.render();
+		this.elements.sidebar = { container: this.chip.host, content: this.chip.content };
 		this.uiReady = true;
 		await Log('UsageUI: Ready');
 
@@ -424,92 +411,6 @@ class UsageUI {
 		this.startUpdateLoop();
 	}
 
-	// ========== CREATE (pure DOM construction) ==========
-
-	async createSidebarElements() {
-		const container = document.createElement('div');
-		container.className = 'ut-usage-sidebar flex flex-col mb-6';
-		container.setAttribute('data-ccu-sidebar-widget', '');
-
-		const { header, toggle, peakIndicator } = this.createHeader();
-		const content = document.createElement('div');
-		content.className = 'ut-usage-sidebar-content flex min-h-0 flex-col pl-2';
-
-		const sectionsContainer = document.createElement('ul');
-		sectionsContainer.className = '-mx-1.5 flex flex-1 flex-col px-1.5 gap-px';
-		sectionsContainer.appendChild(this.usageSection.elements.container);
-		if (peakIndicator) content.appendChild(peakIndicator);
-		content.appendChild(sectionsContainer);
-
-		// No promotional footers — usage bars only
-
-		container.appendChild(header);
-		container.appendChild(content);
-
-		const elements = { container, content, toggle, peakIndicator };
-		toggle.addEventListener('click', () => this.setCollapsed(!this.state.collapsed));
-
-		return elements;
-	}
-
-	createHeader() {
-		const header = document.createElement('div');
-		header.className = 'ut-row ut-justify-between';
-
-		// Collapse toggle - mirrors the site's own sidebar section headers (label + chevron
-		// that only shows on hover while expanded, and stays visible while collapsed).
-		const toggle = document.createElement('button');
-		toggle.type = 'button';
-		toggle.className = 'ut-usage-toggle';
-		toggle.setAttribute('aria-expanded', String(!this.state.collapsed));
-
-		const title = document.createElement('h3');
-		title.textContent = localize('usage.header');
-		title.className = 'text-text-500 text-xs select-none';
-
-		const chevron = document.createElement('span');
-		chevron.className = 'ut-collapse-chevron text-text-500';
-		chevron.setAttribute('aria-hidden', 'true');
-		chevron.innerHTML = `
-			<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M9 18l6-6-6-6"/>
-			</svg>
-		`;
-
-		toggle.appendChild(title);
-		toggle.appendChild(chevron);
-
-		// Peak hours indicator
-		const peakIndicator = document.createElement('div');
-		peakIndicator.className = 'text-text-400 text-xs';
-		peakIndicator.style.cssText = `color: ${RED_WARNING}; font-weight: bold; margin-right: 8px; display: none; user-select: none;`;
-		peakIndicator.textContent = localize('usage.peak');
-
-		header.appendChild(toggle);
-		return { header, toggle, peakIndicator };
-	}
-
-	// Push the display prefs into the DOM. Hidden bars drop out of the next render (the section's
-	// teardown pass removes their rows), and re-checking one rebuilds it on the render after that.
-	applySidebarDisplay() {
-		const prefs = this.state.sidebarDisplay;
-
-		this.usageSection.hiddenKeys = new Set(
-			Object.keys(prefs).filter(key => !isSidebarItemVisible(prefs, key))
-		);
-
-		// No desktop/promotional footer in this build.
-
-		if (this.state.usageData) this.renderAll();
-	}
-
-	// Keys the settings card builds its checkbox list from, ignoring the hide prefs.
-	//
-	// Limits are listed only when the account actually has them — an account's set of limit bars
-	// is fixed by its tier, so a toggle for one it never gets would be dead UI. Extra usage is
-	// different: it's a baseline switch, always offered, because the credits bar appears the
-	// moment extra usage is enabled and someone who never wants to see it should be able to say
-	// so in advance. Off means never; on means show it if and when it becomes relevant.
 	availableLimitKeys() {
 		const keys = new Set(['session', 'weekly']);
 		const usageData = this.state.usageData;
@@ -524,78 +425,36 @@ class UsageUI {
 
 	setCollapsed(collapsed, persist = true) {
 		this.state.collapsed = collapsed;
-
-		const { container, content, toggle } = this.elements.sidebar;
-		content.style.display = collapsed ? 'none' : '';
-		// mb-6 exists to separate the bars from the recents list; with nothing below the
-		// header there's nothing to separate, so claw the space back.
-		container.style.marginBottom = collapsed ? '0.5rem' : '';
-		container.classList.toggle('ut-collapsed', collapsed);
-		toggle.setAttribute('aria-expanded', String(!collapsed));
-
+		this.renderAll();
+		this.mountPlacement();
 		if (persist) browser.storage.local.set({ usageSectionCollapsed: collapsed });
 	}
 
-	createTooltips() {
-		const create = (text) => {
-			const tooltip = document.createElement('div');
-			tooltip.className = 'bg-[var(--cds-tooltip-bg)] text-[var(--cds-tooltip-fg)] ut-tooltip font-normal font-ui shadow-sm dark:shadow-panel-sm';
-			tooltip.textContent = text;
-			tooltip.style.maxWidth = '400px';
-			tooltip.style.textAlign = 'left';
-			tooltip.style.whiteSpace = 'pre-line';
-			getTooltipPortal().appendChild(tooltip);
-			return tooltip;
-		};
-
-		// Convert peak hours (1pm-7pm GMT) to user's local timezone
-		const formatLocal = (utcHour) => {
-			const d = new Date();
-			d.setUTCHours(utcHour, 0, 0, 0);
-			return d.toLocaleTimeString(localeForIntl(), { hour: 'numeric', minute: '2-digit' });
-		};
-		const peakStart = formatLocal(12);
-		const peakEnd = formatLocal(18);
-
-		return {
-			peak: create(localize('usage.tooltip_peak', { start: peakStart, end: peakEnd })),
-		};
-	}
-
-	attachTooltips() {
-		setupTooltip(this.elements.sidebar.peakIndicator, this.elements.tooltips.peak);
-	}
-
-	// ========== MOUNT (attach to page) ==========
-
 	mountPlacement() {
-		if (this.state.placement === 'sidebar') {
-			const { container, toggle } = this.elements.sidebar;
-			if (!this.sidebarRoot?.isConnected || !container.isConnected) this.mountSidebar();
-			if (!container.isConnected) {
-				this.chip.mount('header');
-				return;
-			}
-			if (this.chip.host.parentElement !== toggle.parentElement) {
-				this.chip.host.style.cssText = 'margin-inline-start:auto';
-				toggle.after(this.chip.host);
-			}
-			return;
+		const { placement } = this.state;
+		const host = this.chip.host;
+		if (placement === 'sidebar' && this.mountSidebar()) {
+			this.chip.setLayout('sidebar');
+		} else {
+			this.sidebarObserver?.disconnect();
+			clearTimeout(this.sidebarMountTimer);
+			this.sidebarRoot = null;
+			host.removeAttribute('data-ccu-sidebar-widget');
+			host.removeAttribute('data-ccu-sidebar-placement');
+			this.chip.mount(placement === 'composer' ? 'composer' : 'header');
 		}
-		this.sidebarObserver?.disconnect();
-		clearTimeout(this.sidebarMountTimer);
-		this.sidebarRoot = null;
-		this.elements.sidebar.container.remove();
-		this.chip.mount(this.state.placement);
+		document.dispatchEvent(new CustomEvent('ut:counterMoved'));
 	}
 
 	mountSidebar() {
 		const anchor = LayoutManager.getAnchor('sidebar');
-		if (!anchor) return false;
+		if (!anchor || anchor.sidebar.clientWidth < 220) return false;
 		const widget = this.elements.sidebar.container;
 		if (this.sidebarRoot !== anchor.sidebar) this.observeSidebar(anchor.sidebar);
 		const mounted = anchor.sidebar.querySelector('[data-ccu-sidebar-widget]');
-		if (mounted && mounted !== widget) return true;
+		if (mounted && mounted !== widget) return false;
+		widget.style.cssText = 'display:block;box-sizing:border-box;max-width:100%;flex:none';
+		widget.setAttribute('data-ccu-sidebar-widget', '');
 
 		widget.setAttribute('data-ccu-sidebar-placement', anchor.label ? 'nav' : 'legacy');
 		if (!anchor.label) {
@@ -620,7 +479,7 @@ class UsageUI {
 				(record.removedNodes.length || [...record.addedNodes].some(node => node !== widget)));
 			if (!changed) return;
 			clearTimeout(this.sidebarMountTimer);
-			this.sidebarMountTimer = setTimeout(() => this.mountSidebar(), 75);
+			this.sidebarMountTimer = setTimeout(() => this.mountPlacement(), 75);
 		});
 		this.sidebarObserver.observe(sidebar, { childList: true, subtree: true });
 	}
@@ -628,29 +487,7 @@ class UsageUI {
 	// ========== RENDER (state → DOM) ==========
 
 	renderAll() {
-		this.renderSidebar();
-	}
-
-	renderSidebar() {
-		const { usageData } = this.state;
-		if (!usageData) return;
-		const session = usageData.limits.session;
-		const showPeak = this.state.showPeakBadge !== false && session && isPeakHours() && !isFreeWindowWaiting(usageData, session)
-			&& !usageData.isSpendingCredits(this.state.currentModel);
-		this.elements.sidebar.peakIndicator.style.display = showPeak ? '' : 'none';
-		this.usageSection.render(usageData);
-		this.chip?.render();
-	}
-
-	renderResetTimes() {
-		const { usageData } = this.state;
-		if (!usageData) return;
-
-		// Sidebar
-		this.usageSection.renderResetTimes(usageData);
-		if (isFreeWindowWaiting(usageData, usageData.limits.session)) {
-			this.elements.sidebar.peakIndicator.style.display = 'none';
-		}
+		this.chip.render();
 	}
 
 	// ========== MESSAGE HANDLERS ==========
@@ -810,7 +647,7 @@ class UsageUI {
 
 		if (modelName && modelName !== this.state.currentModel) {
 			this.state.currentModel = modelName;
-			this.renderSidebar();
+			this.renderAll();
 		}
 	}
 
@@ -818,7 +655,7 @@ class UsageUI {
 		const peak = isPeakHours();
 		if (peak !== this.wasPeakHours) {
 			this.wasPeakHours = peak;
-			this.renderSidebar();
+			this.renderAll();
 		}
 	}
 
@@ -850,6 +687,11 @@ class UsageUI {
 		const domObserver = new MutationObserver(() => scheduledMount());
 		domObserver.observe(document.body, { childList: true, subtree: true });
 
+		window.addEventListener('resize', scheduledMount);
+		const resize = new ResizeObserver(scheduledMount);
+		resize.observe(this.chip.host);
+		document.fonts.ready.then(scheduledMount);
+
 		// Initial mount
 		scheduledMount();
 
@@ -857,7 +699,6 @@ class UsageUI {
 		const update = async (timestamp) => {
 			if (timestamp - this.lastUpdateTime >= this.updateInterval) {
 				this.lastUpdateTime = timestamp;
-				this.renderResetTimes();
 				this.chip.render();
 				this.checkExpiredLimits();
 				this.checkLoadError();

@@ -81,7 +81,8 @@ function createUsageUISandbox() {
 			dispatchEvent: () => {},
 			addEventListener: () => {}
 		},
-		window: { innerWidth: 1200, innerHeight: 900 },
+		window: { innerWidth: 1200, innerHeight: 900, addEventListener() {} },
+		ResizeObserver: class { observe() {} },
 		browser: {
 			runtime: { onMessage: { addListener: () => {} } },
 			storage: { onChanged: { addListener: () => {} }, local: { get: () => Promise.resolve({}), set: () => Promise.resolve({}) } }
@@ -127,6 +128,7 @@ function createUsageUISandbox() {
 		isSidebarItemVisible: () => true,
 		console
 	};
+	sandbox.document.fonts = { ready: Promise.resolve() };
 	sandbox.UsageChip = class { render() {} };
 	vm.createContext(sandbox);
 	const locCode = fs.readFileSync(path.join(rootDir, 'content-components', 'localization.js'), 'utf8');
@@ -515,8 +517,8 @@ console.log('\n=== 4. SettingsCard.refreshUsage() execution test ===');
 	const SettingsCard = vm.runInContext(cardSrcNoInit + '\nSettingsCard;', sandbox);
 
 	const card = new SettingsCard();
-	// createElement is called lazily in open() — prime it
-	card.elements = card.createElement();
+	// Exercise the advanced controls independently of the browser's template parser.
+	card.elements = { ...card.createUsageSection(), ...card.createUpdatesSection(), headerVersion: makeEl('div') };
 
 	// Test 4a: success path
 	sendBgResolveWith = { success: true, isLoadError: false };
