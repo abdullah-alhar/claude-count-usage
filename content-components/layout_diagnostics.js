@@ -27,10 +27,13 @@ const DIAG_COMPOSER_SELECTORS = [
 	'[data-testid="chat-input"]',
 ];
 const DIAG_HEADER_BAND_FALLBACK_HEIGHT = 48;
-const DIAG_FIXED_CORNER_GRID = 6;
+const DIAG_FIXED_CORNER_MAX_SCAN = 30000;
 const DIAG_FIXED_CORNER_MIN_SIZE = 16;
 const DIAG_FIXED_CORNER_MIN_FRACTION = 0.6;
 const DIAG_FIXED_CORNER_MAX = 25;
+const DIAG_FIXED_EDGE_MAX = 25;
+const DIAG_FIXED_EDGE_MARGIN = 4;
+const DIAG_FULL_PAGE_FRACTION = 0.5;
 const DIAG_HEADER_TESTID_MAX = 15;
 
 function diagSafeRect(rect) {
@@ -295,9 +298,59 @@ function diagHeaderTestIds(bandEl) {
 	return ids;
 }
 
-function diagFixedCorner(doc, win, viewport) {
-	if (!doc || typeof doc.elementsFromPoint !== 'function' || viewport.w <= 0 || viewport.h <= 0) {
-		return [];
+function diagSrcOrigin(el, tag) {
+	if (tag !== 'iframe' && tag !== 'embed' && tag !== 'object') return undefined;
+	const raw = diagAttr(el, tag === 'object' ? 'data' : 'src') || (tag === 'object' ? diagAttr(el, 'src') : null);
+	if (!raw) return '';
+	const trimmed = String(raw).trim();
+	if (!trimmed) return '';
+	try {
+		const parsed = new URL(trimmed);
+		if (parsed.origin && parsed.origin !== 'null') return parsed.origin;
+		if (parsed.protocol && parsed.host) return `${parsed.protocol}//${parsed.host}`;
+		return '';
+	} catch {
+		return '';
+	}
+}
+
+function diagRectIntersectionArea(a, b) {
+	const interW = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+	const interH = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+	return interW * interH;
+}
+
+function diagBuildFixedEntry(el, tag, rect, style) {
+	const entry = {
+		tag,
+		id: el.id ? String(el.id) : null,
+		classes: diagClassNames(el),
+		dataTestId: diagAttr(el, 'data-testid'),
+		role: diagAttr(el, 'role'),
+		rect,
+		backgroundColor: diagStyleProp(style, 'backgroundColor', 'background-color'),
+		zIndex: diagStyleProp(style, 'zIndex', 'z-index'),
+		opacity: diagStyleProp(style, 'opacity', 'opacity'),
+		pointerEvents: diagStyleProp(style, 'pointerEvents', 'pointer-events'),
+		childElementCount: Number.isFinite(Number(el.childElementCount)) ? Number(el.childElementCount) : 0,
+		ours: diagIsOurs(el),
+		parentTag: diagTagName(el.parentElement),
+		hasShadowRoot: el.shadowRoot != null,
+	};
+	const srcOrigin = diagSrcOrigin(el, tag);
+	if (srcOrigin !== undefined) entry.srcOrigin = srcOrigin;
+	return entry;
+}
+
+function diagScanFixedElements(doc, win, viewport) {
+	const empty = {
+		fixedCorner: [],
+		fixedCornerScan: { scanned: 0, capped: false },
+		fixedEdges: [],
+		fullPageLayers: 0,
+	};
+	if (!doc || !doc.body || typeof doc.createTreeWalker !== 'function' || viewport.w <= 0 || viewport.h <= 0) {
+		return empty;
 	}
 	const quad = {
 		left: viewport.w / 2,
@@ -305,62 +358,77 @@ function diagFixedCorner(doc, win, viewport) {
 		right: viewport.w,
 		bottom: viewport.h,
 	};
-	const quadW = quad.right - quad.left;
-	const quadH = quad.bottom - quad.top;
-	const seen = new Set();
-	const entries = [];
+	const viewportRect = { left: 0, top: 0, right: viewport.w, bottom: viewport.h };
+	const viewportArea = viewport.w * viewport.h;
+	const fixedCorner = [];
+	const fixedEdges = [];
+	let fullPageLayers = 0;
+	let scanned = 0;
+	let capped = false;
 
-	for (let row = 0; row < DIAG_FIXED_CORNER_GRID; row++) {
-		const y = quad.top + ((row + 0.5) / DIAG_FIXED_CORNER_GRID) * quadH;
-		for (let col = 0; col < DIAG_FIXED_CORNER_GRID; col++) {
-			const x = quad.left + ((col + 0.5) / DIAG_FIXED_CORNER_GRID) * quadW;
-			let stack;
-			try {
-				stack = doc.elementsFromPoint(x, y) || [];
-			} catch {
-				continue;
-			}
-			for (const el of stack) {
-				if (!el || seen.has(el)) continue;
-				seen.add(el);
-				if (el === doc.documentElement || el === doc.body) continue;
-
-				const style = diagComputedStyle(el, win);
-				const position = diagStyleProp(style, 'position', 'position');
-				if (position !== 'fixed' && position !== 'absolute') continue;
-
-				const rect = diagRectOf(el);
-				if (!rect || rect.width < DIAG_FIXED_CORNER_MIN_SIZE || rect.height < DIAG_FIXED_CORNER_MIN_SIZE) continue;
-
-				const interLeft = Math.max(rect.left, quad.left);
-				const interTop = Math.max(rect.top, quad.top);
-				const interRight = Math.min(rect.right, quad.right);
-				const interBottom = Math.min(rect.bottom, quad.bottom);
-				const interW = Math.max(0, interRight - interLeft);
-				const interH = Math.max(0, interBottom - interTop);
-				const area = rect.width * rect.height;
-				if (area <= 0 || (interW * interH) / area < DIAG_FIXED_CORNER_MIN_FRACTION) continue;
-
-				entries.push({
-					tag: diagTagName(el),
-					id: el.id ? String(el.id) : null,
-					classes: diagClassNames(el),
-					dataTestId: diagAttr(el, 'data-testid'),
-					role: diagAttr(el, 'role'),
-					rect,
-					backgroundColor: diagStyleProp(style, 'backgroundColor', 'background-color'),
-					zIndex: diagStyleProp(style, 'zIndex', 'z-index'),
-					opacity: diagStyleProp(style, 'opacity', 'opacity'),
-					pointerEvents: diagStyleProp(style, 'pointerEvents', 'pointer-events'),
-					childElementCount: Number.isFinite(Number(el.childElementCount)) ? Number(el.childElementCount) : 0,
-					ours: diagIsOurs(el),
-					parentTag: diagTagName(el.parentElement),
-				});
-				if (entries.length >= DIAG_FIXED_CORNER_MAX) return entries;
-			}
-		}
+	let walker;
+	try {
+		walker = doc.createTreeWalker(doc.body, 1 /* NodeFilter.SHOW_ELEMENT */);
+	} catch {
+		return empty;
 	}
-	return entries;
+
+	while (true) {
+		let el;
+		try {
+			el = walker.nextNode();
+		} catch {
+			break;
+		}
+		if (!el) break;
+		if (scanned >= DIAG_FIXED_CORNER_MAX_SCAN) {
+			capped = true;
+			break;
+		}
+		scanned++;
+		if (el === doc.documentElement || el === doc.body) continue;
+
+		const rect = diagRectOf(el);
+		if (!rect || rect.width < DIAG_FIXED_CORNER_MIN_SIZE || rect.height < DIAG_FIXED_CORNER_MIN_SIZE) continue;
+
+		const area = rect.width * rect.height;
+		if (area <= 0) continue;
+
+		const inCornerQuad = diagRectIntersectionArea(rect, quad) / area >= DIAG_FIXED_CORNER_MIN_FRACTION;
+		const viewportInterArea = diagRectIntersectionArea(rect, viewportRect);
+		const touchesViewport = viewportInterArea > 0;
+		const coversOverHalfViewport = viewportArea > 0 && (viewportInterArea / viewportArea) > DIAG_FULL_PAGE_FRACTION;
+		const nearEdge = touchesViewport && (
+			rect.left <= DIAG_FIXED_EDGE_MARGIN ||
+			rect.top <= DIAG_FIXED_EDGE_MARGIN ||
+			rect.right >= viewport.w - DIAG_FIXED_EDGE_MARGIN ||
+			rect.bottom >= viewport.h - DIAG_FIXED_EDGE_MARGIN
+		);
+
+		if (!inCornerQuad && !nearEdge && !coversOverHalfViewport) continue;
+
+		const style = diagComputedStyle(el, win);
+		const position = diagStyleProp(style, 'position', 'position');
+		if (position !== 'fixed' && position !== 'absolute') continue;
+
+		const needCorner = inCornerQuad && fixedCorner.length < DIAG_FIXED_CORNER_MAX;
+		const isFullPage = position === 'fixed' && coversOverHalfViewport;
+		const needEdge = position === 'fixed' && !coversOverHalfViewport && nearEdge && fixedEdges.length < DIAG_FIXED_EDGE_MAX;
+
+		if (isFullPage) fullPageLayers++;
+		if (!needCorner && !needEdge) continue;
+
+		const entry = diagBuildFixedEntry(el, diagTagName(el), rect, style);
+		if (needCorner) fixedCorner.push(entry);
+		if (needEdge) fixedEdges.push(entry);
+	}
+
+	return {
+		fixedCorner,
+		fixedCornerScan: { scanned, capped },
+		fixedEdges,
+		fullPageLayers,
+	};
 }
 
 function diagExtensionVersion(win) {
@@ -435,6 +503,8 @@ function collectLayoutDiagnostics(doc, win) {
 		}
 	}
 
+	const fixedScan = diagScanFixedElements(d, w, viewport);
+
 	return {
 		version: diagExtensionVersion(w),
 		generatedAt: new Date().toISOString(),
@@ -460,7 +530,10 @@ function collectLayoutDiagnostics(doc, win) {
 			},
 			headerTestIds: diagHeaderTestIds(headerBand.element),
 		},
-		fixedCorner: diagFixedCorner(d, w, viewport),
+		fixedCorner: fixedScan.fixedCorner,
+		fixedCornerScan: fixedScan.fixedCornerScan,
+		fixedEdges: fixedScan.fixedEdges,
+		fullPageLayers: fixedScan.fullPageLayers,
 		header: {
 			bandRect: headerBand.rect,
 			bandFound: headerBand.found,
