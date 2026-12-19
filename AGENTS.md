@@ -1,3 +1,20 @@
+Two sections apply: workflow rules (how to work) and v2 implementation rules (how the UI must look and behave). Follow both. For how the UI looks and where it is placed, the v2 rules win. For branches, safety and reporting, the workflow rules win. If they conflict, stop and list the conflict in your report instead of choosing silently.
+
+# Agent Workflow Rules
+
+1. One branch per task, from `main`, named `type/short-name` (`fix/`, `feat/`, `chore/`). Never commit to `main`. Never merge. Never force-push.
+2. Do exactly what the task says. No drive-by refactors or renames. Anything useful you notice but were not asked to fix goes under "Noticed but not touched" in your report.
+3. Do not mix installer changes (`desktop-injector.js`, install/uninstall scripts) and payload/UI changes in one branch unless the task explicitly says so.
+4. SAFETY: never run `install.*`, `uninstall.*`, or `desktop-injector.js` against the real machine. They patch or delete the user's real Claude Desktop. Only do read-only inspection, unit tests, or operations on a temporary copy of a file. If a task needs a real run, stop and ask the user to run it and paste the output.
+5. Do not guess facts about Claude Desktop or Electron internals. If unsure, add a diagnostic log line or a doctor-style check instead of assuming.
+6. Match the existing code style. Add no new dependencies without asking. Exception: playwright, pixelmatch and pngjs as devDependencies are pre-approved, because the v2 'Verify before saying done' section requires them.
+7. Verify before reporting: run `node --check` on every `.js` file and the tests in `tests/` (use the script in `package.json` if one exists). For UI changes, include before/after screenshots. For installer changes, state which OS/arch you could not test. For any branch that changes UI, also run the reference visual-diff checks from the v2 section and put the pass/fail numbers in the report.
+8. Small commits with conventional messages (`fix:`, `feat:`, `chore:`, `docs:`).
+9. At the end of every task, write `docs/reports/<branch-name>.md` and print the same text in chat, with these sections: Branch, Summary, Files changed, How verified, Not verified, Risks, Noticed but not touched, Suggested next step. The user will paste it to the reviewer.
+10. If a task prompt conflicts with these rules, stop and ask.
+
+---
+
 # Usage Counter v2: implementation rules
 
 `reference/*.html` is the design. Port it exactly; do not redesign.
