@@ -430,7 +430,7 @@ class UsageUI {
 		if (persist) browser.storage.local.set({ usageSectionCollapsed: collapsed });
 	}
 
-	mountPlacement() {
+	mountPlacement(options = {}) {
 		const { placement } = this.state;
 		const host = this.chip.host;
 		if (placement === 'sidebar' && this.mountSidebar()) {
@@ -441,7 +441,7 @@ class UsageUI {
 			this.sidebarRoot = null;
 			host.removeAttribute('data-ccu-sidebar-widget');
 			host.removeAttribute('data-ccu-sidebar-placement');
-			this.chip.mount(placement === 'composer' ? 'composer' : 'header');
+			this.chip.mount(placement === 'composer' ? 'composer' : 'header', options);
 		}
 		document.dispatchEvent(new CustomEvent('ut:counterMoved'));
 	}
@@ -669,19 +669,28 @@ class UsageUI {
 		// it per frame slowed the page's own rendering. A quiet page still re-mounts on the next frame.
 		const MIN_MOUNT_GAP_MS = 150;
 		let mountPending = false;
+		let pendingReuseCache = true;
 		let lastMountAt = 0;
-		const scheduledMount = () => {
+		const scheduledMount = ({ reuseObstacleCache = false } = {}) => {
+			if (!reuseObstacleCache) pendingReuseCache = false;
 			if (mountPending) return;
 			mountPending = true;
 			const mount = () => requestAnimationFrame(() => {
+				const reuse = pendingReuseCache;
+				pendingReuseCache = true;
 				mountPending = false;
 				lastMountAt = Date.now();
-				this.mountPlacement();
+				this.mountPlacement({ reuseObstacleCache: reuse });
 				syncHeaderObserver();
 			});
 			const wait = MIN_MOUNT_GAP_MS - (Date.now() - lastMountAt);
 			if (wait > 0) setTimeout(mount, wait);
 			else mount();
+		};
+
+		const invalidateAndMount = () => {
+			this.chip.invalidateHeaderObstacles?.();
+			scheduledMount();
 		};
 
 		const syncHeaderObserver = () => {
@@ -693,7 +702,7 @@ class UsageUI {
 			if (!nextBand) return;
 			this.headerBandObserver = new MutationObserver(records => {
 				const relevant = records.some(record => !this.chip.host.contains(record.target));
-				if (relevant) scheduledMount();
+				if (relevant) invalidateAndMount();
 			});
 			this.headerBandObserver.observe(nextBand, { childList: true, subtree: true, attributes: true, characterData: true });
 		};
@@ -705,19 +714,20 @@ class UsageUI {
 		});
 		domObserver.observe(document.body, { childList: true, subtree: true });
 
-		window.addEventListener('resize', scheduledMount);
-		const resize = new ResizeObserver(scheduledMount);
+		window.addEventListener('resize', invalidateAndMount);
+		const resize = new ResizeObserver(invalidateAndMount);
 		resize.observe(this.chip.host);
 		if (document.documentElement) resize.observe(document.documentElement);
-		document.fonts.ready.then(scheduledMount);
+		document.fonts.ready.then(invalidateAndMount);
 
-		// Safety-net interval for header placement (no faster than every 3s).
+		// Safety-net interval for header placement (no faster than every 3s);
+		// reuses cached obstacles if neither header observer nor ResizeObserver invalidated it.
 		if (typeof setInterval === 'function') {
 			clearInterval(this.headerInterval);
 			this.headerInterval = setInterval(() => {
 				if (this.state.placement === 'header') {
 					syncHeaderObserver();
-					scheduledMount();
+					scheduledMount({ reuseObstacleCache: true });
 				}
 			}, 3000);
 		}

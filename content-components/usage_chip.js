@@ -171,6 +171,7 @@ const HEADER_BAND_FALLBACK_HEIGHT = 48;
 const HEADER_SLOT_MARGIN = 8;
 const HEADER_TEXT_NODE_CAP = 300;
 const HEADER_SAMPLE_STEP_PX = 8;
+const HEADER_OBSTACLE_CACHE_MS = 250;
 let headerTextCapLogged = false;
 
 function isOwnHeaderObstacle(obs, self) {
@@ -566,7 +567,32 @@ class UsageChip {
 		return { fullWidth, minWidth, height };
 	}
 
-	mount(placement) {
+	invalidateHeaderObstacles() {
+		this.headerObstacleCache = null;
+	}
+
+	getHeaderObstacles(band, bandEl, { allowStale = false, now = Date.now() } = {}) {
+		const cache = this.headerObstacleCache;
+		const sameBand = cache &&
+			cache.element === bandEl &&
+			cache.band.left === band.left &&
+			cache.band.right === band.right &&
+			cache.band.top === band.top &&
+			cache.band.bottom === band.bottom;
+		if (sameBand && (allowStale || (now - cache.at) < HEADER_OBSTACLE_CACHE_MS)) {
+			return cache.obstacles;
+		}
+		const obstacles = collectHeaderObstacles(band, this.host, bandEl);
+		this.headerObstacleCache = {
+			at: now,
+			element: bandEl,
+			band: { ...band },
+			obstacles,
+		};
+		return obstacles;
+	}
+
+	mount(placement, options = {}) {
 		const main = document.querySelector('main, [role="main"]') || document;
 		const visible = (root, selector) => [...root.querySelectorAll(selector)].find(node =>
 			node.getClientRects().length && getComputedStyle(node).visibility === 'visible' &&
@@ -600,7 +626,10 @@ class UsageChip {
 		// Header placement: resolve strictly horizontally inside headerBand.
 		const { band, element: bandEl } = getHeaderBand(visible, main);
 		this.headerBandElement = bandEl;
-		const obstacles = collectHeaderObstacles(band, host, bandEl);
+		const obstacles = this.getHeaderObstacles(band, bandEl, {
+			allowStale: !!options.reuseObstacleCache,
+			now: options.now,
+		});
 		const metrics = this.measureHeaderWidths();
 		const slot = resolveHeaderSlot({
 			band,
@@ -701,5 +730,6 @@ if (typeof module !== 'undefined' && module.exports) {
 		HEADER_BAND_FALLBACK_HEIGHT,
 		HEADER_TEXT_NODE_CAP,
 		HEADER_SAMPLE_STEP_PX,
+		HEADER_OBSTACLE_CACHE_MS,
 	};
 }
