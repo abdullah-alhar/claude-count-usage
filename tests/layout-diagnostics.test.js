@@ -126,8 +126,14 @@ test('output contains every required field for a minimal fake DOM', () => {
 	assert.equal(report.lengthStats.mounted, true);
 	assert.ok(report.lengthStats.hostRect);
 	assert.equal(report.lengthStats.styles.length, 4);
-	assert.equal(report.lengthStats.chatMenu.matched, true);
-	assert.equal(report.lengthStats.chatMenu.count, 1);
+	assert.equal(Array.isArray(report.lengthStats.chatMenu), true);
+	assert.equal(report.lengthStats.chatMenu.length, 2);
+	const menuCand = report.lengthStats.chatMenu.find(c => c.selector === '[data-testid="chat-title-menu"]');
+	const splitCand = report.lengthStats.chatMenu.find(c => c.selector === '[data-testid="chat-title-split"]');
+	assert.deepEqual(menuCand, { selector: '[data-testid="chat-title-menu"]', matched: false, count: 0, rect: null });
+	assert.equal(splitCand.matched, true);
+	assert.equal(splitCand.count, 1);
+	assert.ok(splitCand.rect);
 	assert.equal(report.lengthStats.headerTestIds.length, 15, 'headerTestIds capped at 15');
 
 	assert.ok(Array.isArray(report.fixedCorner));
@@ -444,8 +450,13 @@ test('failing selector yields found:false and count:0 instead of throwing', () =
 	assert.equal(report.layout.anchors.sidebar.count, 0);
 	assert.equal(report.layout.anchors.composer.found, false);
 	assert.equal(report.layout.anchors.composer.count, 0);
-	assert.equal(report.lengthStats.chatMenu.matched, false);
-	assert.equal(report.lengthStats.chatMenu.count, 0);
+	assert.equal(Array.isArray(report.lengthStats.chatMenu), true);
+	assert.equal(report.lengthStats.chatMenu.length, 2);
+	for (const candidate of report.lengthStats.chatMenu) {
+		assert.equal(candidate.matched, false);
+		assert.equal(candidate.count, 0);
+		assert.equal(candidate.rect, null);
+	}
 	assert.deepEqual(report.fixedCorner, []);
 	assert.deepEqual(report.fixedCornerScan, { scanned: 0, capped: false });
 	assert.deepEqual(report.fixedEdges, []);

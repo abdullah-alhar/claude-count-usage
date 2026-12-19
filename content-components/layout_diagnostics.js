@@ -4,6 +4,10 @@
 // query strings, hashes, or URL IDs.
 
 const DIAG_CHAT_MENU_SELECTOR = '[data-testid="chat-title-split"]';
+const DIAG_TITLE_ANCHOR_SELECTORS = [
+	'[data-testid="chat-title-menu"]',
+	'[data-testid="chat-title-split"]',
+];
 const DIAG_HEADER_BAND_SELECTORS = [
 	'[role="toolbar"][aria-label="Page tools"]',
 	'[data-testid="chat-header"]',
@@ -517,7 +521,20 @@ function collectLayoutDiagnostics(doc, win) {
 		cur = cur.parentElement || null;
 	}
 
-	const chatMenuMatches = diagQueryAll(d, chatMenuSelector);
+	const titleAnchorSelectors = Array.isArray(w?.TITLE_ANCHOR_SELECTORS)
+		? w.TITLE_ANCHOR_SELECTORS
+		: (typeof TITLE_ANCHOR_SELECTORS !== 'undefined' && Array.isArray(TITLE_ANCHOR_SELECTORS)
+			? TITLE_ANCHOR_SELECTORS
+			: DIAG_TITLE_ANCHOR_SELECTORS);
+	const chatMenuCandidates = titleAnchorSelectors.map(selector => {
+		const matches = diagQueryAll(d, selector);
+		return {
+			selector,
+			matched: matches.length > 0,
+			count: matches.length,
+			rect: diagRectOf(matches[0]),
+		};
+	});
 
 	const ui = w?.usageUI || (typeof usageUI !== 'undefined' ? usageUI : null);
 	const chip = ui?.chip || null;
@@ -554,12 +571,7 @@ function collectLayoutDiagnostics(doc, win) {
 			mounted: !!lengthHost,
 			hostRect: diagRectOf(lengthHost),
 			styles: hostChain,
-			chatMenu: {
-				selector: chatMenuSelector,
-				matched: chatMenuMatches.length > 0,
-				count: chatMenuMatches.length,
-				rect: diagRectOf(chatMenuMatches[0]),
-			},
+			chatMenu: chatMenuCandidates,
 			headerTestIds: diagHeaderTestIds(headerBand.element),
 		},
 		fixedCorner: fixedScan.fixedCorner,
