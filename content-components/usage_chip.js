@@ -165,6 +165,224 @@ ${gear}</div>`;
 	return { root, strip, settings: () => fragment(settings).firstElementChild };
 })();
 
+const HEADER_BAR_FULL_WIDTH = 50;
+const HEADER_BAR_MIN_WIDTH = 24;
+const HEADER_BAND_FALLBACK_HEIGHT = 48;
+const HEADER_SLOT_MARGIN = 8;
+const HEADER_TEXT_NODE_CAP = 300;
+const HEADER_SAMPLE_STEP_PX = 8;
+const HEADER_OBSTACLE_CACHE_MS = 250;
+let headerTextCapLogged = false;
+
+function isOwnHeaderObstacle(obs, self) {
+	if (!obs) return true;
+	if (self && obs === self) return true;
+	if (obs.isSelf || obs.isHost) return true;
+	if (obs.dataset && Object.hasOwn(obs.dataset, 'ccuCounter')) return true;
+	if (obs.el && self && (obs.el === self || (typeof self.contains === 'function' && self.contains(obs.el)))) return true;
+	if (self && typeof obs.hasAttribute === 'function' && obs.hasAttribute('data-ccu-counter')) return true;
+	if (typeof obs.matches === 'function' && obs.matches('[data-ccu-counter]')) return true;
+	return false;
+}
+
+/**
+ * Pure horizontal slot resolver for the header placement.
+ * Keeps the widget strictly inside `band` vertically (`top + height <= band.bottom`)
+ * and never shifts downward into chat content.
+ */
+function resolveHeaderSlot({ band, obstacles = [], fullWidth, minWidth, height, margin = HEADER_SLOT_MARGIN, self = null }) {
+	const bandLeft = Number.isFinite(band?.left) ? band.left : 0;
+	const bandRight = Number.isFinite(band?.right) ? band.right : 0;
+	const bandTop = Number.isFinite(band?.top) ? band.top : 0;
+	const bandBottom = Number.isFinite(band?.bottom) ? band.bottom : HEADER_BAND_FALLBACK_HEIGHT;
+	const bandHeight = bandBottom - bandTop;
+	const safeHeight = Math.max(0, Number.isFinite(height) ? height : 0);
+	const safeFullWidth = Math.max(0, Number.isFinite(fullWidth) ? fullWidth : 0);
+	const safeMinWidth = Math.max(0, Number.isFinite(minWidth) ? minWidth : safeFullWidth);
+	const safeMargin = Math.max(0, Number.isFinite(margin) ? margin : HEADER_SLOT_MARGIN);
+
+	// Vertically centered inside band, always bounded so top + height <= bandBottom.
+	const centeredTop = bandTop + Math.floor((bandHeight - safeHeight) / 2);
+	const top = bandHeight >= safeHeight
+		? Math.min(Math.max(bandTop, centeredTop), bandBottom - safeHeight)
+		: bandBottom - safeHeight;
+
+	const usableStart = bandLeft + safeMargin;
+	const usableEnd = bandRight - safeMargin;
+	if (bandHeight < safeHeight || usableEnd <= usableStart) {
+		return { mode: 'fallback', left: bandLeft, top, width: 0 };
+	}
+
+	const blocked = [];
+	for (const obs of obstacles) {
+		if (isOwnHeaderObstacle(obs, self)) continue;
+		const left = Number(obs.left);
+		const right = Number(obs.right);
+		const oTop = Number(obs.top);
+		const oBottom = Number(obs.bottom);
+		if (![left, right, oTop, oBottom].every(Number.isFinite)) continue;
+		if (right <= left || oBottom <= oTop) continue;
+		if (oBottom <= bandTop || oTop >= bandBottom) continue;
+		if (right <= bandLeft || left >= bandRight) continue;
+		const start = Math.max(usableStart, left - safeMargin);
+		const end = Math.min(usableEnd, right + safeMargin);
+		if (end > start) blocked.push({ start, end });
+	}
+
+	blocked.sort((a, b) => a.start - b.start || a.end - b.end);
+	const merged = [];
+	for (const interval of blocked) {
+		const prev = merged[merged.length - 1];
+		if (prev && interval.start <= prev.end) {
+			if (interval.end > prev.end) prev.end = interval.end;
+		} else {
+			merged.push({ start: interval.start, end: interval.end });
+		}
+	}
+
+	const gaps = [];
+	let cursor = usableStart;
+	for (const interval of merged) {
+		if (interval.start > cursor) {
+			gaps.push({ start: cursor, end: interval.start, width: interval.start - cursor });
+		}
+		if (interval.end > cursor) cursor = interval.end;
+	}
+	if (usableEnd > cursor) {
+		gaps.push({ start: cursor, end: usableEnd, width: usableEnd - cursor });
+	}
+
+	if (!gaps.length) {
+		return { mode: 'fallback', left: usableStart, top, width: 0 };
+	}
+
+	// Pick the widest free gap, breaking ties toward the right side.
+	gaps.sort((a, b) => (b.width - a.width) || (b.end - a.end));
+	const best = gaps[0];
+
+	if (best.width >= safeFullWidth) {
+		return { mode: 'full', left: best.end - safeFullWidth, top, width: safeFullWidth };
+	}
+	if (best.width >= safeMinWidth) {
+		return { mode: 'shrunk', left: best.end - best.width, top, width: best.width };
+	}
+	return { mode: 'fallback', left: best.end - best.width, top, width: 0 };
+}
+
+function getHeaderBandElement(visible, main) {
+	const toolbar = visible(document, '[role="toolbar"][aria-label="Page tools"], [data-testid="chat-header"]') ||
+		visible(main, 'header, [role="banner"]');
+	if (toolbar) return toolbar;
+	const control = visible(document, '[data-testid*="share" i], [aria-label*="share" i], [data-testid*="panel" i], [aria-label*="panel" i]');
+	if (control) {
+		const row = control.closest('header, [role="banner"], [role="toolbar"], [data-testid="chat-header"]');
+		if (row) return row;
+	}
+	return null;
+}
+
+function getHeaderBand(visible, main) {
+	const bandEl = getHeaderBandElement(visible, main);
+	const rect = bandEl?.getBoundingClientRect?.();
+	const bottom = rect && Number.isFinite(rect.bottom) && rect.bottom > 0
+		? Math.round(rect.bottom)
+		: HEADER_BAND_FALLBACK_HEIGHT;
+	return { band: { left: 0, right: innerWidth, top: 0, bottom }, element: bandEl };
+}
+
+function collectHeaderObstacles(band, host, bandElement = null) {
+	const selector = [
+		SELECTORS.MODEL_SELECTOR,
+		SELECTORS.CHAT_MENU,
+		'[data-testid*="share" i]',
+		'[data-testid*="panel" i]',
+		'[aria-label*="share" i]',
+		'[aria-label*="panel" i]',
+		'[aria-label^="Model:" i]',
+		'button',
+		'a',
+		'[role="button"]',
+		'[role="link"]',
+		'h1',
+		'h2',
+		'input',
+		'select',
+	].join(',');
+
+	const seen = new Set();
+	const obstacles = [];
+	const isVisible = el => {
+		if (!el || el === host || host?.contains?.(el) || el.contains?.(host)) return false;
+		if (el.closest?.('[hidden], [aria-hidden="true"], [inert]')) return false;
+		if (!el.getClientRects?.().length) return false;
+		const style = getComputedStyle(el);
+		return style.visibility === 'visible' && style.display !== 'none' && style.opacity !== '0';
+	};
+	const pushRect = (rect, el) => {
+		if (!rect) return;
+		if (rect.right <= rect.left || rect.bottom <= rect.top) return;
+		if (rect.bottom <= band.top || rect.top >= band.bottom) return;
+		if (rect.right <= band.left || rect.left >= band.right) return;
+		obstacles.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, el });
+	};
+
+	if (bandElement) {
+		for (const el of bandElement.querySelectorAll?.(selector) || []) {
+			if (seen.has(el) || !isVisible(el)) continue;
+			seen.add(el);
+			pushRect(el.getBoundingClientRect(), el);
+		}
+
+		// Catch non-interactive text nodes (chat title text, "Free plan · Upgrade" chip, badges)
+		// strictly inside the header band container, capped to avoid large-DOM walks.
+		if (typeof document.createTreeWalker === 'function' && typeof document.createRange === 'function') {
+			const walker = document.createTreeWalker(bandElement, 4 /* NodeFilter.SHOW_TEXT */);
+			let visited = 0;
+			let node;
+			while ((node = walker.nextNode())) {
+				visited++;
+				if (visited > HEADER_TEXT_NODE_CAP) {
+					if (!headerTextCapLogged) {
+						headerTextCapLogged = true;
+						if (typeof Log === 'function') {
+							Log('warn', `UsageChip: Header obstacle text-node scan hit cap (${HEADER_TEXT_NODE_CAP})`);
+						}
+					}
+					break;
+				}
+				if (!node.nodeValue || !node.nodeValue.trim()) continue;
+				const parent = node.parentElement;
+				if (!parent || seen.has(parent)) continue;
+				// Skip text nodes whose parent has no layout box before creating a Range.
+				if (!isVisible(parent)) continue;
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				for (const rect of range.getClientRects()) {
+					pushRect(rect, parent);
+				}
+			}
+		}
+		return obstacles;
+	}
+
+	// No header band element found: sample along the band centerline with no text-node walk.
+	if (typeof document.elementsFromPoint === 'function') {
+		const y = band.top + (band.bottom - band.top) / 2;
+		for (let x = band.left; x < band.right; x += HEADER_SAMPLE_STEP_PX) {
+			for (const el of document.elementsFromPoint(x, y) || []) {
+				if (!el || seen.has(el)) continue;
+				seen.add(el);
+				if (el === document.documentElement || el === document.body) continue;
+				if (el.matches?.('main, [role="main"], header, [role="banner"]')) continue;
+				if (!isVisible(el)) continue;
+				pushRect(el.getBoundingClientRect(), el);
+			}
+		}
+	}
+
+	return obstacles;
+}
+
 function counterObstacles() {
 	const selectors = [SELECTORS.MODEL_SELECTOR, '[data-testid*="share" i]', '[data-testid*="panel" i] button',
 		'button[data-testid*="panel" i]', '[aria-label*="share" i]', '[aria-label*="panel" i]',
@@ -309,53 +527,218 @@ class UsageChip {
 		return { parent, before: row && !row.contains(editor) ? row : null };
 	}
 
-	mount(placement) {
+	setHeaderMode(mode, detail = '') {
+		if (this.headerMode === mode) return;
+		this.headerMode = mode;
+		if (typeof Log === 'function') {
+			Log(`UsageChip: Header placement mode: ${mode}${detail ? ' (' + detail + ')' : ''}`);
+		}
+	}
+
+	headerBarElements() {
+		const node = this.view?.node;
+		if (!node || typeof node.querySelectorAll !== 'function') return [];
+		return [...node.querySelectorAll('.bar')].filter(bar => !bar.hidden);
+	}
+
+	setHeaderBarWidth(px) {
+		for (const bar of this.headerBarElements()) {
+			bar.style.width = px + 'px';
+		}
+	}
+
+	measureHeaderWidths() {
+		if (this.layout === 'header' && this.host.offsetWidth > 0) {
+			const bars = this.headerBarElements();
+			const shrinkUsed = bars.reduce((sum, bar) => {
+				const w = parseFloat(bar.style.width);
+				return sum + (Number.isFinite(w) ? Math.max(0, HEADER_BAR_FULL_WIDTH - w) : 0);
+			}, 0);
+			const fullWidth = this.host.offsetWidth + shrinkUsed;
+			const minWidth = fullWidth - bars.length * (HEADER_BAR_FULL_WIDTH - HEADER_BAR_MIN_WIDTH);
+			this.lastHeaderFullWidth = fullWidth;
+			this.lastHeaderMinWidth = minWidth;
+			this.lastHeaderHeight = this.host.offsetHeight || this.lastHeaderHeight || 35;
+			return { fullWidth, minWidth, height: this.lastHeaderHeight };
+		}
+		const fullWidth = this.lastHeaderFullWidth || this.host.offsetWidth || 375;
+		const minWidth = this.lastHeaderMinWidth || Math.max(0, fullWidth - 2 * (HEADER_BAR_FULL_WIDTH - HEADER_BAR_MIN_WIDTH));
+		const height = this.lastHeaderHeight || this.host.offsetHeight || 35;
+		return { fullWidth, minWidth, height };
+	}
+
+	invalidateHeaderObstacles() {
+		this.headerObstacleCache = null;
+	}
+
+	getHeaderObstacles(band, bandEl, { allowStale = false, now = Date.now() } = {}) {
+		const cache = this.headerObstacleCache;
+		const sameBand = cache &&
+			cache.element === bandEl &&
+			cache.band.left === band.left &&
+			cache.band.right === band.right &&
+			cache.band.top === band.top &&
+			cache.band.bottom === band.bottom;
+		if (sameBand && (allowStale || (now - cache.at) < HEADER_OBSTACLE_CACHE_MS)) {
+			return cache.obstacles;
+		}
+		const obstacles = collectHeaderObstacles(band, this.host, bandEl);
+		this.headerObstacleCache = {
+			at: now,
+			element: bandEl,
+			band: { ...band },
+			obstacles,
+		};
+		return obstacles;
+	}
+
+	mount(placement, options = {}) {
 		const main = document.querySelector('main, [role="main"]') || document;
 		const visible = (root, selector) => [...root.querySelectorAll(selector)].find(node =>
 			node.getClientRects().length && getComputedStyle(node).visibility === 'visible' &&
 			!node.closest('aside, nav, [role="navigation"], [hidden], [inert], [aria-hidden="true"]'));
-		let before = null;
-		let parent;
-		if (placement === 'composer') {
+		const findComposerSlot = () => {
 			const editor = visible(document, '.ProseMirror, [aria-label="Write your prompt to Claude"], [data-testid="chat-input"][contenteditable="true"]') ||
 				visible(main, 'textarea, [contenteditable="true"]') || visible(document, 'textarea, [contenteditable="true"], [data-testid="chat-input"]');
-			const slot = this.composerSlot(editor);
-			if (!slot) return this.mount('header');
-			({ parent, before } = slot);
-		}
+			return this.composerSlot(editor);
+		};
+		const applyComposerStyles = () => {
+			this.host.style.cssText = 'display:flex;justify-content:center;flex:none;width:100%;margin-block:6px;grid-column:1/-1;max-width:100%;min-width:0';
+		};
+		const applyHeaderBaseStyles = () => {
+			this.host.style.cssText = 'position:fixed;inset-block-start:8px;inset-inline-end:56px;z-index:1000;width:max-content;-webkit-app-region:no-drag;pointer-events:auto';
+		};
+
 		const host = this.host;
-		host.style.cssText = placement === 'composer' ?
-			'display:flex;justify-content:center;flex:none;width:100%;margin-block:6px;grid-column:1/-1;max-width:100%;min-width:0' :
-			'position:fixed;inset-block-start:8px;inset-inline-end:56px;z-index:1000;width:max-content;-webkit-app-region:no-drag;pointer-events:auto';
-		// A fixed pill is out of flow so it cannot squeeze Share or the title off screen.
-		if (placement === 'header') parent = document.body;
-		if (host.parentElement !== parent || (placement === 'composer' && host.nextElementSibling !== before)) {
-			parent.insertBefore(host, before);
-		}
 		if (placement === 'composer') {
+			const slot = findComposerSlot();
+			if (!slot) return this.mount('header');
+			this.headerFallbackActive = false;
+			this.headerMode = null;
+			applyComposerStyles();
+			if (host.parentElement !== slot.parent || host.nextElementSibling !== slot.before) {
+				slot.parent.insertBefore(host, slot.before);
+			}
 			this.setLayout('composer');
 			return;
 		}
+
+		// Header placement: resolve strictly horizontally inside headerBand.
+		const { band, element: bandEl } = getHeaderBand(visible, main);
+		this.headerBandElement = bandEl;
+		const obstacles = this.getHeaderObstacles(band, bandEl, {
+			allowStale: !!options.reuseObstacleCache,
+			now: options.now,
+		});
+		const metrics = this.measureHeaderWidths();
+		const slot = resolveHeaderSlot({
+			band,
+			obstacles,
+			fullWidth: metrics.fullWidth,
+			minWidth: metrics.minWidth,
+			height: metrics.height,
+			margin: HEADER_SLOT_MARGIN,
+			self: host,
+		});
+
+		const applyFallbackPlacement = (detail) => {
+			const composerSlot = findComposerSlot();
+			if (composerSlot) {
+				this.headerFallbackActive = true;
+				this.headerFallbackTarget = 'composer';
+				host.removeAttribute?.('data-ccu-sidebar-widget');
+				host.removeAttribute?.('data-ccu-sidebar-placement');
+				this.setHeaderMode('fallback-composer', detail);
+				applyComposerStyles();
+				if (host.parentElement !== composerSlot.parent || host.nextElementSibling !== composerSlot.before) {
+					composerSlot.parent.insertBefore(host, composerSlot.before);
+				}
+				this.setLayout('composer');
+				return;
+			}
+			// No composer slot available on this page: try visible sidebar temporarily,
+			// otherwise hide until header space or a composer returns.
+			if (typeof this.ui?.mountSidebar === 'function' && this.ui.mountSidebar()) {
+				this.headerFallbackActive = true;
+				this.headerFallbackTarget = 'sidebar';
+				this.setHeaderMode('fallback-sidebar', detail);
+				this.setLayout('sidebar');
+				return;
+			}
+			this.headerFallbackActive = true;
+			this.headerFallbackTarget = 'hidden';
+			host.removeAttribute?.('data-ccu-sidebar-widget');
+			host.removeAttribute?.('data-ccu-sidebar-placement');
+			this.setHeaderMode('fallback-hidden', detail);
+			host.style.display = 'none';
+		};
+
+		if (slot.mode === 'fallback') {
+			applyFallbackPlacement(`band=${band.bottom}px`);
+			return;
+		}
+
+		// Space is available in the header ('full' or 'shrunk').
+		const wasFallback = !!this.headerFallbackActive;
+		this.headerFallbackActive = false;
+		this.headerFallbackTarget = null;
+		host.removeAttribute?.('data-ccu-sidebar-widget');
+		host.removeAttribute?.('data-ccu-sidebar-placement');
+		applyHeaderBaseStyles();
+		// A fixed pill is out of flow so it cannot squeeze Share or the title off screen.
+		if (host.parentElement !== document.body) {
+			document.body.insertBefore(host, null);
+		}
 		this.setLayout(innerWidth >= 560 ? 'header' : 'sidebar');
-		const obstacles = counterObstacles();
-		const toolbar = visible(document, '[role="toolbar"][aria-label="Page tools"], [data-testid="chat-header"]') ||
-			visible(main, 'header, [role="banner"]');
-		const bounds = toolbar?.getBoundingClientRect();
-		const left = Math.max(0, bounds?.left || 0);
-		const right = Math.min(innerWidth, bounds?.right || innerWidth);
-		const width = host.offsetWidth;
-		const height = host.offsetHeight;
-		const positions = [right - width - 8, ...obstacles.map(r => r.left - width - 8), left + 8];
-		const tops = [Math.max(0, bounds?.top || 0) + 4, bounds?.bottom || 8, ...obstacles.map(r => r.bottom + 4)];
-		for (const top of tops) {
-			for (const x of positions) {
-				if (x < 0 || x + width > innerWidth || top + height > innerHeight) continue;
-				if (top === tops[0] && x < left) continue;
-				if (obstacles.some(r => counterIntersects({ left: x, top, right: x + width, bottom: top + height }, r))) continue;
-				host.style.left = x + 'px';
-				host.style.top = top + 'px';
+
+		let activeSlot = slot;
+		let activeMetrics = metrics;
+		if (wasFallback) {
+			// Re-measure now that the header layout is rendered so bar widths match reality.
+			this.setHeaderBarWidth(HEADER_BAR_FULL_WIDTH);
+			activeMetrics = this.measureHeaderWidths();
+			activeSlot = resolveHeaderSlot({
+				band,
+				obstacles,
+				fullWidth: activeMetrics.fullWidth,
+				minWidth: activeMetrics.minWidth,
+				height: activeMetrics.height,
+				margin: HEADER_SLOT_MARGIN,
+				self: host,
+			});
+			if (activeSlot.mode === 'fallback') {
+				applyFallbackPlacement(`re-measure, band=${band.bottom}px`);
 				return;
 			}
 		}
+
+		if (activeSlot.mode === 'shrunk') {
+			const bars = this.headerBarElements();
+			const deficit = Math.max(0, activeMetrics.fullWidth - activeSlot.width);
+			const shrinkPerBar = bars.length ? Math.ceil(deficit / bars.length) : 0;
+			const barWidth = Math.max(HEADER_BAR_MIN_WIDTH, HEADER_BAR_FULL_WIDTH - shrinkPerBar);
+			this.setHeaderBarWidth(barWidth);
+			this.setHeaderMode('shrunk', `width=${activeSlot.width}px, bar=${barWidth}px`);
+		} else {
+			this.setHeaderBarWidth(HEADER_BAR_FULL_WIDTH);
+			this.setHeaderMode('full', `width=${activeSlot.width}px`);
+		}
+
+		host.style.left = activeSlot.left + 'px';
+		host.style.top = activeSlot.top + 'px';
 	}
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+	module.exports = {
+		resolveHeaderSlot,
+		collectHeaderObstacles,
+		HEADER_BAR_FULL_WIDTH,
+		HEADER_BAR_MIN_WIDTH,
+		HEADER_SLOT_MARGIN,
+		HEADER_BAND_FALLBACK_HEIGHT,
+		HEADER_TEXT_NODE_CAP,
+		HEADER_SAMPLE_STEP_PX,
+		HEADER_OBSTACLE_CACHE_MS,
+	};
 }

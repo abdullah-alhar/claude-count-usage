@@ -232,6 +232,7 @@ test('compact sidebar places Usage after Create and before Recents and footer sh
 test('chip moves between conversation toolbar and titleless New chat and follows a late composer', () => {
 	const { document, chip } = createFixture(`<body><aside><header>Claude</header><textarea></textarea></aside>
 	<main><header id="toolbar"><button data-testid="chat-title-split">Title</button></header></main></body>`);
+	document.querySelector('#toolbar').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1280, bottom: 48 });
 	chip.mount('header');
 	assert.equal(chip.host.parentElement, document.body);
 	assert.equal(chip.layout, 'header');
