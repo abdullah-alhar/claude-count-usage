@@ -641,11 +641,14 @@ class UsageChip {
 			self: host,
 		});
 
-		if (slot.mode === 'fallback') {
+		const applyFallbackPlacement = (detail) => {
 			const composerSlot = findComposerSlot();
 			if (composerSlot) {
 				this.headerFallbackActive = true;
-				this.setHeaderMode('fallback', `band=${band.bottom}px`);
+				this.headerFallbackTarget = 'composer';
+				host.removeAttribute?.('data-ccu-sidebar-widget');
+				host.removeAttribute?.('data-ccu-sidebar-placement');
+				this.setHeaderMode('fallback-composer', detail);
 				applyComposerStyles();
 				if (host.parentElement !== composerSlot.parent || host.nextElementSibling !== composerSlot.before) {
 					composerSlot.parent.insertBefore(host, composerSlot.before);
@@ -653,19 +656,34 @@ class UsageChip {
 				this.setLayout('composer');
 				return;
 			}
-			// No composer slot available on this page: stay bounded inside headerBand on document.body.
-			this.headerFallbackActive = false;
-			this.setHeaderMode('fallback', `no composer slot, band=${band.bottom}px`);
-			applyHeaderBaseStyles();
-			if (host.parentElement !== document.body) document.body.insertBefore(host, null);
-			this.setLayout(innerWidth >= 560 ? 'header' : 'sidebar');
-			host.style.top = slot.top + 'px';
+			// No composer slot available on this page: try visible sidebar temporarily,
+			// otherwise hide until header space or a composer returns.
+			if (typeof this.ui?.mountSidebar === 'function' && this.ui.mountSidebar()) {
+				this.headerFallbackActive = true;
+				this.headerFallbackTarget = 'sidebar';
+				this.setHeaderMode('fallback-sidebar', detail);
+				this.setLayout('sidebar');
+				return;
+			}
+			this.headerFallbackActive = true;
+			this.headerFallbackTarget = 'hidden';
+			host.removeAttribute?.('data-ccu-sidebar-widget');
+			host.removeAttribute?.('data-ccu-sidebar-placement');
+			this.setHeaderMode('fallback-hidden', detail);
+			host.style.display = 'none';
+		};
+
+		if (slot.mode === 'fallback') {
+			applyFallbackPlacement(`band=${band.bottom}px`);
 			return;
 		}
 
 		// Space is available in the header ('full' or 'shrunk').
 		const wasFallback = !!this.headerFallbackActive;
 		this.headerFallbackActive = false;
+		this.headerFallbackTarget = null;
+		host.removeAttribute?.('data-ccu-sidebar-widget');
+		host.removeAttribute?.('data-ccu-sidebar-placement');
 		applyHeaderBaseStyles();
 		// A fixed pill is out of flow so it cannot squeeze Share or the title off screen.
 		if (host.parentElement !== document.body) {
@@ -689,17 +707,8 @@ class UsageChip {
 				self: host,
 			});
 			if (activeSlot.mode === 'fallback') {
-				const composerSlot = findComposerSlot();
-				if (composerSlot) {
-					this.headerFallbackActive = true;
-					this.setHeaderMode('fallback', `re-measure, band=${band.bottom}px`);
-					applyComposerStyles();
-					if (host.parentElement !== composerSlot.parent || host.nextElementSibling !== composerSlot.before) {
-						composerSlot.parent.insertBefore(host, composerSlot.before);
-					}
-					this.setLayout('composer');
-					return;
-				}
+				applyFallbackPlacement(`re-measure, band=${band.bottom}px`);
+				return;
 			}
 		}
 
