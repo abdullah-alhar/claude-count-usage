@@ -695,16 +695,33 @@ class UsageUI {
 
 		const syncHeaderObserver = () => {
 			if (typeof MutationObserver !== 'function') return;
-			const nextBand = this.state.placement === 'header' ? (this.chip.headerBandElement || null) : null;
-			if (nextBand === this.observedHeaderBand) return;
+			if (this.state.placement !== 'header') {
+				this.headerBandObserver?.disconnect();
+				this.observedHeaderBand = null;
+				this.observedHeaderIsFallback = false;
+				return;
+			}
+			const bandEl = this.chip.headerBandElement || null;
+			const target = bandEl || document.body;
+			const isFallback = !bandEl;
+			if (target === this.observedHeaderBand && isFallback === this.observedHeaderIsFallback) return;
 			this.headerBandObserver?.disconnect();
-			this.observedHeaderBand = nextBand;
-			if (!nextBand) return;
+			this.observedHeaderBand = target;
+			this.observedHeaderIsFallback = isFallback;
+			if (!target) return;
 			this.headerBandObserver = new MutationObserver(records => {
-				const relevant = records.some(record => !this.chip.host.contains(record.target));
+				const relevant = isFallback
+					? records.some(record => {
+						const nodes = [...record.addedNodes, ...record.removedNodes];
+						return nodes.some(node => node !== this.chip.host);
+					})
+					: records.some(record => !this.chip.host.contains(record.target));
 				if (relevant) invalidateAndMount();
 			});
-			this.headerBandObserver.observe(nextBand, { childList: true, subtree: true, attributes: true, characterData: true });
+			const options = isFallback
+				? { childList: true }
+				: { childList: true, subtree: true, attributes: true, characterData: true };
+			this.headerBandObserver.observe(target, options);
 		};
 
 		// Watch for layout shifts so we can re-anchor after Claude re-renders
