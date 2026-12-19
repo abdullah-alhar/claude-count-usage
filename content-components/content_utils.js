@@ -1139,17 +1139,25 @@ function getTitleTextInset(titleLine) {
 	return Math.max(0, Math.round(btnRect.left + padding - wrapperLeft));
 }
 
-function getTitleAreaAnchor() {
-	const chatTitle = document.querySelector(SELECTORS.CHAT_MENU);
-	if (!chatTitle) return null;
+function buildTitleAreaAnchor(preferredClass) {
+	const resolved = typeof resolveTitleAnchor === 'function' ? resolveTitleAnchor(document, window) : null;
+	if (!resolved?.el) return null;
+	const chatTitle = resolved.el;
 
-	const titleLine = chatTitle.closest('.flex-1') || chatTitle.parentElement;
+	let titleLine = chatTitle.closest?.(preferredClass) || null;
+	if (titleLine && titleLine.querySelector?.('[data-testid*="share" i], [aria-label*="share" i], [data-testid*="panel" i], [aria-label*="panel" i]')) {
+		titleLine = null;
+	}
+	if (!titleLine) {
+		titleLine = resolved.promoted ? chatTitle : (chatTitle.parentElement || chatTitle);
+	}
 	if (!titleLine) return null;
 
 	const headerRow = titleLine.parentElement;
 
 	if (isMobileView()) {
-		return getMobileTitleAreaAnchor(headerRow);
+		const mobile = getMobileTitleAreaAnchor(headerRow);
+		return mobile ? { ...mobile, selectorUsed: resolved.selectorUsed, strategy: resolved.strategy } : null;
 	} else {
 		clearMobileTitleAreaOffset(headerRow);
 		titleLine.classList.add('flex-wrap');
@@ -1157,10 +1165,16 @@ function getTitleAreaAnchor() {
 		return {
 			parent: titleLine,
 			referenceNode: null,
+			selectorUsed: resolved.selectorUsed,
+			strategy: resolved.strategy,
 			styles: { ...TITLE_AREA_STYLE_RESET, flexBasis: '100%', paddingLeft: `${getTitleTextInset(titleLine)}px` },
-			classes: { toggle: { 'text-text-500': true } }
+			classes: { toggle: { 'text-text-500': true } },
 		};
 	}
+}
+
+function getTitleAreaAnchor() {
+	return buildTitleAreaAnchor('.flex-1');
 }
 
 const pageLayouts = {
@@ -1177,27 +1191,7 @@ const pageLayouts = {
 			sidebar: getSidebarDesktopAnchor,
 			chatArea: getChatAreaRegularAnchor,
 			titleArea() {
-				const chatTitle = document.querySelector(SELECTORS.CHAT_MENU);
-				if (!chatTitle) return null;
-
-				const titleLine = chatTitle.closest('.font-base-bold') || chatTitle.parentElement;
-				if (!titleLine) return null;
-
-				const headerRow = titleLine.parentElement;
-
-				if (isMobileView()) {
-					return getMobileTitleAreaAnchor(headerRow);
-				} else {
-					clearMobileTitleAreaOffset(headerRow);
-					titleLine.classList.add('flex-wrap');
-
-					return {
-						parent: titleLine,
-						referenceNode: null,
-						styles: { ...TITLE_AREA_STYLE_RESET, flexBasis: '100%', paddingLeft: `${getTitleTextInset(titleLine)}px` },
-						classes: { toggle: { 'text-text-500': true } },
-					};
-				}
+				return buildTitleAreaAnchor('.font-base-bold');
 			},
 		},
 	},

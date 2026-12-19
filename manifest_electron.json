@@ -27,6 +27,7 @@
 				"lib/browser-polyfill.min.js",
 				"content-components/localization.js",
 				"lib/redact.js",
+				"content-components/title_anchor.js",
 				"content-components/content_utils.js",
 				"content-components/sse_bridge.js",
 				"content-components/electron_reciever.js",
