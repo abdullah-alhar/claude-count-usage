@@ -33,6 +33,7 @@
 				"content-components/ui_dataclasses.js",
 				"content-components/usage_chip.js",
 				"content-components/usage_ui.js",
+				"content-components/layout_diagnostics.js",
 				"content-components/settings_card.js",
 				"content-components/length_ui.js"
 			]
