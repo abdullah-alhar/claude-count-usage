@@ -716,7 +716,19 @@ class UsageUI {
 						return nodes.some(node => node !== this.chip.host);
 					})
 					: records.some(record => !this.chip.host.contains(record.target));
-				if (relevant) invalidateAndMount();
+				if (relevant) {
+					invalidateAndMount();
+					// Re-resolve and remount title stats after header mutations (debounced with rAF).
+					if (typeof requestAnimationFrame === 'function' && !this._titleRemountPending) {
+						this._titleRemountPending = true;
+						requestAnimationFrame(() => {
+							this._titleRemountPending = false;
+							const lui = (typeof lengthUI !== 'undefined' && lengthUI) ||
+								(typeof window !== 'undefined' ? window.lengthUI : null);
+							lui?.mountTitleArea?.();
+						});
+					}
+				}
 			});
 			const options = isFallback
 				? { childList: true }

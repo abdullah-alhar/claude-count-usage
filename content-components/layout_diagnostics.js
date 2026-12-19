@@ -224,18 +224,50 @@ function diagResolveAnchor(name, doc, win, fallbackSelectors) {
 			const anchor = lm.getAnchor(name);
 			if (anchor) {
 				const target = anchor.sidebar || anchor.insertAfter || anchor.parent || anchor.referenceNode || null;
-				return {
+				const result = {
 					found: true,
 					count: 1,
 					rect: diagRectOf(target),
-					selectorUsed: anchor.label ? `LayoutManager:${name}:${anchor.label}` : `LayoutManager:${name}`,
+					selectorUsed: anchor.selectorUsed || (anchor.label ? `LayoutManager:${name}:${anchor.label}` : `LayoutManager:${name}`),
 				};
+				if (anchor.strategy) result.strategy = anchor.strategy;
+				return result;
 			}
 		} catch {
 			// Fall through to direct selector inspection.
 		}
 	}
 	return diagResolveSelector(doc, fallbackSelectors);
+}
+
+function diagResolveTitleArea(doc, win, chatMenuSelector) {
+	const resolveFn = win?.resolveTitleAnchor || (typeof resolveTitleAnchor === 'function' ? resolveTitleAnchor : null);
+	const fromLayout = diagResolveAnchor('titleArea', doc, win, [chatMenuSelector]);
+	if (fromLayout.found && fromLayout.strategy) return fromLayout;
+	if (resolveFn) {
+		try {
+			const resolved = resolveFn(doc, win);
+			if (resolved?.el) {
+				return {
+					found: true,
+					count: 1,
+					rect: diagRectOf(resolved.el),
+					selectorUsed: resolved.selectorUsed || null,
+					strategy: resolved.strategy || null,
+				};
+			}
+			return {
+				found: false,
+				count: 0,
+				rect: null,
+				selectorUsed: null,
+				strategy: null,
+			};
+		} catch {
+			// Fall through.
+		}
+	}
+	return { ...fromLayout, strategy: fromLayout.strategy || null };
 }
 
 function diagFindHeaderBand(doc, win) {
@@ -473,7 +505,7 @@ function collectLayoutDiagnostics(doc, win) {
 		DIAG_CHAT_MENU_SELECTOR;
 
 	const headerBand = diagFindHeaderBand(d, w);
-	const titleAnchor = diagResolveAnchor('titleArea', d, w, [chatMenuSelector]);
+	const titleAnchor = diagResolveTitleArea(d, w, chatMenuSelector);
 	const sidebarAnchor = diagResolveAnchor('sidebar', d, w, DIAG_SIDEBAR_SELECTORS);
 	const composerAnchor = diagResolveAnchor('composer', d, w, DIAG_COMPOSER_SELECTORS);
 
