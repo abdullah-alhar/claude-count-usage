@@ -677,23 +677,54 @@ class UsageUI {
 				mountPending = false;
 				lastMountAt = Date.now();
 				this.mountPlacement();
+				syncHeaderObserver();
 			});
 			const wait = MIN_MOUNT_GAP_MS - (Date.now() - lastMountAt);
 			if (wait > 0) setTimeout(mount, wait);
 			else mount();
 		};
 
+		const syncHeaderObserver = () => {
+			if (typeof MutationObserver !== 'function') return;
+			const nextBand = this.state.placement === 'header' ? (this.chip.headerBandElement || null) : null;
+			if (nextBand === this.observedHeaderBand) return;
+			this.headerBandObserver?.disconnect();
+			this.observedHeaderBand = nextBand;
+			if (!nextBand) return;
+			this.headerBandObserver = new MutationObserver(records => {
+				const relevant = records.some(record => !this.chip.host.contains(record.target));
+				if (relevant) scheduledMount();
+			});
+			this.headerBandObserver.observe(nextBand, { childList: true, subtree: true, attributes: true, characterData: true });
+		};
+
 		// Watch for layout shifts so we can re-anchor after Claude re-renders
-		const domObserver = new MutationObserver(() => scheduledMount());
+		const domObserver = new MutationObserver(() => {
+			syncHeaderObserver();
+			scheduledMount();
+		});
 		domObserver.observe(document.body, { childList: true, subtree: true });
 
 		window.addEventListener('resize', scheduledMount);
 		const resize = new ResizeObserver(scheduledMount);
 		resize.observe(this.chip.host);
+		if (document.documentElement) resize.observe(document.documentElement);
 		document.fonts.ready.then(scheduledMount);
+
+		// Safety-net interval for header placement (no faster than every 3s).
+		if (typeof setInterval === 'function') {
+			clearInterval(this.headerInterval);
+			this.headerInterval = setInterval(() => {
+				if (this.state.placement === 'header') {
+					syncHeaderObserver();
+					scheduledMount();
+				}
+			}, 3000);
+		}
 
 		// Initial mount
 		scheduledMount();
+		syncHeaderObserver();
 
 		// Separate 1-second tick for counters / model checks only — no DOM moves here
 		const update = async (timestamp) => {
