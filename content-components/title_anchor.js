@@ -142,12 +142,61 @@ function taContainsExcludedControl(el) {
 }
 
 function taIsOwnElement(el) {
-	if (!el) return false;
-	if (taHasAttr(el, 'data-ccu-counter') || taHasAttr(el, 'data-ccu-settings') || taHasAttr(el, 'data-ccu-sidebar-widget')) {
-		return true;
+	let cur = el;
+	for (let depth = 0; cur && depth < 12; depth++) {
+		if (taHasAttr(cur, 'data-ccu-counter') || taHasAttr(cur, 'data-ccu-settings') || taHasAttr(cur, 'data-ccu-sidebar-widget')) {
+			return true;
+		}
+		if (typeof cur.getAttributeNames === 'function') {
+			try {
+				if (cur.getAttributeNames().some(name => String(name).toLowerCase().startsWith('data-ccu'))) {
+					return true;
+				}
+			} catch {
+				// ignore
+			}
+		}
+		const cls = typeof cur.className === 'string' ? cur.className : '';
+		if (cls.includes('ut-title-stats') || cls.includes('ccu-')) return true;
+		const root = typeof cur.getRootNode === 'function' ? cur.getRootNode() : null;
+		if (root && root.host && root.host !== cur) {
+			cur = root.host;
+			continue;
+		}
+		cur = cur.parentElement || null;
 	}
-	const cls = typeof el.className === 'string' ? el.className : '';
-	if (cls.includes('ut-title-stats') || cls.includes('ccu-')) return true;
+	return false;
+}
+
+function taGetSidebarBounds(win) {
+	const lm = win?.LayoutManager || (typeof LayoutManager !== 'undefined' ? LayoutManager : null);
+	if (!lm || typeof lm.getAnchor !== 'function') return { element: null, right: null };
+	try {
+		const anchor = lm.getAnchor('sidebar');
+		const element = anchor?.sidebar || anchor?.parent || anchor?.insertAfter || anchor?.referenceNode || null;
+		const rect = taRect(element);
+		const right = rect && Number.isFinite(rect.right) ? rect.right : null;
+		return { element, right };
+	} catch {
+		return { element: null, right: null };
+	}
+}
+
+function taIsInsideSidebar(el, sidebarEl) {
+	if (!el || !sidebarEl) return false;
+	if (el === sidebarEl) return true;
+	if (typeof sidebarEl.contains === 'function') {
+		try {
+			if (sidebarEl.contains(el)) return true;
+		} catch {
+			// Fall through to parent walk.
+		}
+	}
+	let cur = el.parentElement || null;
+	for (let depth = 0; cur && depth < 32; depth++) {
+		if (cur === sidebarEl) return true;
+		cur = cur.parentElement || null;
+	}
 	return false;
 }
 
@@ -226,17 +275,20 @@ function taPromoteTrigger(el, bandEl) {
 
 function taStructuralFallback(bandEl, bandRect, win) {
 	if (!bandEl) return null;
+	const sidebar = taGetSidebarBounds(win);
 	const candidates = [];
 	const list = taQueryAll(bandEl, '*');
 	const limit = Math.min(list.length, TITLE_STRUCTURAL_MAX_ELEMENTS);
 	for (let i = 0; i < limit; i++) {
 		const el = list[i];
 		if (!el || taIsOwnElement(el)) continue;
+		if (taIsInsideSidebar(el, sidebar.element)) continue;
 		if (!taHasText(el)) continue;
 		if (taContainsExcludedControl(el)) continue;
 		if (!taIsVisible(el, win)) continue;
 		const rect = taRect(el);
 		if (!rect || !taInside(rect, bandRect)) continue;
+		if (sidebar.right !== null && rect.left < sidebar.right) continue;
 		candidates.push({ el, rect, area: rect.width * rect.height });
 	}
 	if (!candidates.length) return null;

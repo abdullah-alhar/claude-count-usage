@@ -273,3 +273,53 @@ test('empty document -> null without throwing', () => {
 	assert.equal(resolveTitleAnchor({}, {}), null);
 	assert.equal(resolveTitleAnchor(null, null), null);
 });
+
+test('structural fallback excludes sidebar wordmark, elements inside sidebar, and our own widget descendants', () => {
+	resetTitleAnchorMissLog();
+	const header = makeEl('header', { rect: { left: 0, top: 0, right: 1391, bottom: 45, width: 1391, height: 45 } });
+	const sidebar = makeEl('aside', { rect: { left: 0, top: 0, right: 318, bottom: 884, width: 318, height: 884 } });
+	const wordmark = makeEl('span', {
+		textContent: 'Claude',
+		rect: { left: 20, top: 10, right: 90, bottom: 35, width: 70, height: 25 },
+	});
+	const insideSidebar = makeEl('span', {
+		textContent: 'Nav Item',
+		rect: { left: 320, top: 10, right: 335, bottom: 35, width: 15, height: 25 },
+	});
+	sidebar.contains = node => node === sidebar || node === insideSidebar;
+	const ownWidget = makeEl('div', {
+		attrs: { 'data-ccu-counter': '' },
+		textContent: '12%',
+		rect: { left: 322, top: 10, right: 338, bottom: 35, width: 16, height: 25 },
+	});
+	const ownChild = makeEl('span', {
+		textContent: '12%',
+		rect: { left: 322, top: 10, right: 338, bottom: 35, width: 16, height: 25 },
+	});
+	ownWidget.appendChild(ownChild);
+	const title = makeEl('div', {
+		textContent: 'Actual Chat Title',
+		rect: { left: 340, top: 10, right: 520, bottom: 35, width: 180, height: 25 },
+	});
+	header.appendChild(wordmark);
+	header.appendChild(insideSidebar);
+	header.appendChild(ownWidget);
+	header.appendChild(title);
+
+	const doc = makeDoc(header);
+	const winWithSidebar = makeWin({
+		LayoutManager: {
+			getAnchor: name => (name === 'sidebar' ? { sidebar } : null),
+		},
+	});
+	const withSidebar = resolveTitleAnchor(doc, winWithSidebar);
+	assert.ok(withSidebar);
+	assert.equal(withSidebar.el, title);
+	assert.equal(withSidebar.strategy, 'structural');
+
+	// Without sidebar anchor, behaves as before (left-most non-excluded element wins).
+	const withoutSidebar = resolveTitleAnchor(doc, makeWin());
+	assert.ok(withoutSidebar);
+	assert.equal(withoutSidebar.el, wordmark);
+	assert.equal(withoutSidebar.strategy, 'structural');
+});
