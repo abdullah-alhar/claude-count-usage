@@ -12,6 +12,7 @@ Two sections apply: workflow rules (how to work) and v2 implementation rules (ho
 8. Small commits with conventional messages (`fix:`, `feat:`, `chore:`, `docs:`).
 9. At the end of every task, write `docs/reports/<branch-name>.md` and print the same text in chat, with these sections: Branch, Summary, Files changed, How verified, Not verified, Risks, Noticed but not touched, Suggested next step. The user will paste it to the reviewer.
 10. If a task prompt conflicts with these rules, stop and ask.
+11. Never run a command that can discard work (git switch -f, git checkout -f, git checkout -- <path>, git reset --hard, git clean, git stash drop, git branch -D) without first showing the user exactly what would be lost and getting an explicit yes. If a branch switch is blocked by local changes, or you find yourself on an unexpected branch, stop and ask.
 
 ---
 
