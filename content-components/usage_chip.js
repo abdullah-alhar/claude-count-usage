@@ -169,6 +169,9 @@ const HEADER_BAR_FULL_WIDTH = 50;
 const HEADER_BAR_MIN_WIDTH = 24;
 const HEADER_BAND_FALLBACK_HEIGHT = 48;
 const HEADER_SLOT_MARGIN = 8;
+const HEADER_TEXT_NODE_CAP = 300;
+const HEADER_SAMPLE_STEP_PX = 8;
+let headerTextCapLogged = false;
 
 function isOwnHeaderObstacle(obs, self) {
 	if (!obs) return true;
@@ -286,7 +289,7 @@ function getHeaderBand(visible, main) {
 	return { band: { left: 0, right: innerWidth, top: 0, bottom }, element: bandEl };
 }
 
-function collectHeaderObstacles(band, host) {
+function collectHeaderObstacles(band, host, bandElement = null) {
 	const selector = [
 		SELECTORS.MODEL_SELECTOR,
 		SELECTORS.CHAT_MENU,
@@ -322,25 +325,56 @@ function collectHeaderObstacles(band, host) {
 		obstacles.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, el });
 	};
 
-	for (const el of document.querySelectorAll(selector)) {
-		if (seen.has(el) || !isVisible(el)) continue;
-		seen.add(el);
-		pushRect(el.getBoundingClientRect(), el);
+	if (bandElement) {
+		for (const el of bandElement.querySelectorAll?.(selector) || []) {
+			if (seen.has(el) || !isVisible(el)) continue;
+			seen.add(el);
+			pushRect(el.getBoundingClientRect(), el);
+		}
+
+		// Catch non-interactive text nodes (chat title text, "Free plan · Upgrade" chip, badges)
+		// strictly inside the header band container, capped to avoid large-DOM walks.
+		if (typeof document.createTreeWalker === 'function' && typeof document.createRange === 'function') {
+			const walker = document.createTreeWalker(bandElement, 4 /* NodeFilter.SHOW_TEXT */);
+			let visited = 0;
+			let node;
+			while ((node = walker.nextNode())) {
+				visited++;
+				if (visited > HEADER_TEXT_NODE_CAP) {
+					if (!headerTextCapLogged) {
+						headerTextCapLogged = true;
+						if (typeof Log === 'function') {
+							Log('warn', `UsageChip: Header obstacle text-node scan hit cap (${HEADER_TEXT_NODE_CAP})`);
+						}
+					}
+					break;
+				}
+				if (!node.nodeValue || !node.nodeValue.trim()) continue;
+				const parent = node.parentElement;
+				if (!parent || seen.has(parent)) continue;
+				// Skip text nodes whose parent has no layout box before creating a Range.
+				if (!isVisible(parent)) continue;
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				for (const rect of range.getClientRects()) {
+					pushRect(rect, parent);
+				}
+			}
+		}
+		return obstacles;
 	}
 
-	// Catch non-interactive text nodes (chat title text, "Free plan · Upgrade" chip, badges)
-	// that intersect the header band without treating full-width wrapper containers as obstacles.
-	if (typeof document.createTreeWalker === 'function' && typeof document.createRange === 'function' && document.body) {
-		const walker = document.createTreeWalker(document.body, 4 /* NodeFilter.SHOW_TEXT */);
-		let node;
-		while ((node = walker.nextNode())) {
-			if (!node.nodeValue || !node.nodeValue.trim()) continue;
-			const parent = node.parentElement;
-			if (!parent || seen.has(parent) || !isVisible(parent)) continue;
-			const range = document.createRange();
-			range.selectNodeContents(node);
-			for (const rect of range.getClientRects()) {
-				pushRect(rect, parent);
+	// No header band element found: sample along the band centerline with no text-node walk.
+	if (typeof document.elementsFromPoint === 'function') {
+		const y = band.top + (band.bottom - band.top) / 2;
+		for (let x = band.left; x < band.right; x += HEADER_SAMPLE_STEP_PX) {
+			for (const el of document.elementsFromPoint(x, y) || []) {
+				if (!el || seen.has(el)) continue;
+				seen.add(el);
+				if (el === document.documentElement || el === document.body) continue;
+				if (el.matches?.('main, [role="main"], header, [role="banner"]')) continue;
+				if (!isVisible(el)) continue;
+				pushRect(el.getBoundingClientRect(), el);
 			}
 		}
 	}
@@ -566,7 +600,7 @@ class UsageChip {
 		// Header placement: resolve strictly horizontally inside headerBand.
 		const { band, element: bandEl } = getHeaderBand(visible, main);
 		this.headerBandElement = bandEl;
-		const obstacles = collectHeaderObstacles(band, host);
+		const obstacles = collectHeaderObstacles(band, host, bandEl);
 		const metrics = this.measureHeaderWidths();
 		const slot = resolveHeaderSlot({
 			band,
@@ -658,5 +692,14 @@ class UsageChip {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-	module.exports = { resolveHeaderSlot, HEADER_BAR_FULL_WIDTH, HEADER_BAR_MIN_WIDTH, HEADER_SLOT_MARGIN, HEADER_BAND_FALLBACK_HEIGHT };
+	module.exports = {
+		resolveHeaderSlot,
+		collectHeaderObstacles,
+		HEADER_BAR_FULL_WIDTH,
+		HEADER_BAR_MIN_WIDTH,
+		HEADER_SLOT_MARGIN,
+		HEADER_BAND_FALLBACK_HEIGHT,
+		HEADER_TEXT_NODE_CAP,
+		HEADER_SAMPLE_STEP_PX,
+	};
 }
