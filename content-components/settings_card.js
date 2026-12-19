@@ -1,6 +1,6 @@
 /* global sendBackgroundMessage, Log, BLUE_HIGHLIGHT, SUCCESS_GREEN, RED_WARNING,
    SIDEBAR_DISPLAY_KEY, getSidebarDisplayPrefs, isSidebarItemVisible, setSidebarDisplayPref,
-   localize, localeForIntl, applyLocale, usageUI, isElectron */
+   localize, localeForIntl, applyLocale, usageUI, isElectron, collectLayoutDiagnostics */
 'use strict';
 
 // Compact settings and the existing advanced diagnostics and update controls.
@@ -654,6 +654,7 @@ class SettingsCard {
 				debugStatus.textContent = 'Clipboard unavailable';
 			}
 		}));
+		row.appendChild(this.createButton('Copy layout diagnostics', 'secondary', () => this.copyLayoutDiagnostics()));
 
 		const debugLogView = this.el('pre', 'ut-settings-log-view bg-bg-100 text-text-300');
 		debugLogView.style.display = 'none';
@@ -724,6 +725,21 @@ class SettingsCard {
 			status.style.color = RED_WARNING;
 			status.textContent = '✗';
 			await Log('warn', 'Settings: Copying debug logs failed:', e);
+		}
+		setTimeout(() => { status.textContent = ''; }, 2000);
+	}
+
+	async copyLayoutDiagnostics() {
+		const status = this.elements.debugStatus;
+		try {
+			const json = JSON.stringify(collectLayoutDiagnostics(document, window), null, 2);
+			await navigator.clipboard.writeText(json);
+			status.style.color = SUCCESS_GREEN;
+			status.textContent = localize('settings.debug_copied');
+		} catch (e) {
+			status.style.color = RED_WARNING;
+			status.textContent = 'Clipboard unavailable';
+			await Log('warn', 'Settings: Copying layout diagnostics failed:', e);
 		}
 		setTimeout(() => { status.textContent = ''; }, 2000);
 	}
