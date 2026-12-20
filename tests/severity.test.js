@@ -39,6 +39,7 @@ function createFakeDocument() {
     }
     set textContent(v) { this._text = String(v); this.children = []; }
     setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
     getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; }
     hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
     append(...nodes) {
@@ -159,7 +160,7 @@ test('getSeverity handles exact 70/90 thresholds and edge inputs', () => {
 test('widget markup sets data-meter and data-severity independently across all 3 placements', () => {
   const CounterView = loadCounterView();
   const scenarios = [
-    { session: 16, weekly: 92, expected: ['normal', 'critical'] },
+    { session: 16, weekly: 92, retained: "Last known · Fri 07:39 PM", expected: ['normal', 'critical'] },
     { session: 70, weekly: 69.9, expected: ['warning', 'normal'] },
     { session: 90, weekly: 75, expected: ['critical', 'warning'] },
     { session: null, weekly: 105, expected: ['normal', 'critical'] },
@@ -174,7 +175,7 @@ test('widget markup sets data-meter and data-severity independently across all 3
         stamp: 'Last reading · 07:39 PM',
         plan: 'Free',
         meters: [
-          { visible: true, percent: sc.session, time: '1h 00m', reset: '12:00 PM' },
+          { visible: true, percent: sc.session, retained: sc.retained, time: '1h 00m', reset: '12:00 PM' },
           { visible: true, percent: sc.weekly, time: '2d 00h', reset: 'Fri 09:00 AM' },
         ],
       });
@@ -182,6 +183,10 @@ test('widget markup sets data-meter and data-severity independently across all 3
       const fills = view.node.querySelectorAll('.bar i');
       assert.equal(values.length, 2, `${placement}: expected 2 percentage elements`);
       assert.equal(fills.length, 2, `${placement}: expected 2 bar fill elements`);
+      assert.equal(values[0].style.opacity, sc.retained ? '0.65' : '');
+      assert.equal(fills[0].style.opacity, values[0].style.opacity);
+      assert.equal(values[1].style.opacity, '');
+      if (sc.retained) assert.equal(values[0].title, sc.retained);
       assert.equal(values[0].getAttribute('data-meter'), 'session');
       assert.equal(values[1].getAttribute('data-meter'), 'weekly');
       assert.equal(values[0].getAttribute('data-severity'), sc.expected[0], `${placement} session ${sc.session}`);

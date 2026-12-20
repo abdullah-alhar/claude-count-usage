@@ -553,12 +553,26 @@ function collectLayoutDiagnostics(doc, win) {
 	}
 
 	const fixedScan = diagScanFixedElements(d, w, viewport);
+	const usage = ui?.state?.usageData;
+	const windowSource = key => {
+		const limit = usage?.limits?.[key];
+		if (!Number.isFinite(limit?.percentage)) return 'missing';
+		if ((limit.validUntil || limit.resetsAt || Infinity) <= Date.now()) return 'expired';
+		return ['stream', 'cache'].includes(limit.source) ? limit.source : 'live';
+	};
 
 	return {
 		version: diagExtensionVersion(w),
 		generatedAt: new Date().toISOString(),
 		viewport,
 		pathKind: classifyPathKind(pathname),
+		usage: {
+			response: /^(complete|partial|empty|fetch-error|invalid-json|http-\d{3})$/.test(usage?.readingState)
+				? usage.readingState : 'unknown',
+			session: windowSource('session'),
+			weekly: windowSource('weekly'),
+			retryAttempts: Number(ui?.state?.loadErrorRefresh?.attempts) || 0,
+		},
 		layout: {
 			name: layoutName,
 			anchors: {

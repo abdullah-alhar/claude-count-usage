@@ -1562,6 +1562,61 @@ console.log('\n=== 22. Usage fetches fail loudly and fall back safely ===');
 			'a paid /usage with no limits is filled from the stream, marking the session as cached and dropping expired windows');
 	}
 
+	{
+		const api = new apiModule.ClaudeAPI('gaps', async () => {});
+		api.getSubscriptionTier = async () => 'claude_pro';
+		const future = new Date(Date.now() + 60000).toISOString();
+		api.getUsageLimits = async () => ({
+			five_hour: { utilization: 30, resets_at: future }, seven_day: { utilization: 64, resets_at: future }
+		});
+		const good = await api.getUsageData();
+		api.getUsageLimits = async () => ({ limits: [] });
+		const empty = await api.getUsageData();
+		assert(empty.readingState === 'empty' && empty.retainedReading && empty.limits.session.percentage === 30 &&
+			empty.limits.weekly.percentage === 64 && empty.readingAt === good.readingAt,
+			'empty HTTP success retains both percentages and original time');
+		api.getUsageLimits = async () => ({ five_hour: { utilization: 0, resets_at: future } });
+		const partial = await api.getUsageData();
+		assert(partial.limits.session.percentage === 0 && !partial.limits.session.source &&
+			partial.limits.weekly.source === 'cache' && partial.readingState === 'partial',
+			'fresh zero wins and missing weekly stays cached');
+		api.getUsageLimits = async () => { throw Object.assign(new Error('denied'), { status: 403 }); };
+		const denied = UsageData.fromJSON((await api.getUsageData()).toJSON());
+		assert(denied.readingState === 'http-403' && denied.loadError && denied.limits.session.percentage === 0 &&
+			denied.limits.weekly.percentage === 64, 'HTTP failure survives messaging without erasing cache');
+		api.orgId = 'different-org';
+		assert(!(await api.getUsageData()).limits.session, 'never borrow a reading from a different organization');
+		api.orgId = 'gaps';
+		api.getSubscriptionTier = async () => 'claude_free';
+		assert(!(await api.getUsageData()).limits.session, 'a free plan cannot reuse paid readings');
+		await apiModule.storeSseUsage(api, { session: { percentage: 28, resetsAt: Date.now() + 60000 } });
+		api.getUsageLimits = async () => ({ seven_day: { utilization: 47, resets_at: future } });
+		const streamed = await api.getUsageData();
+		assert(streamed.limits.session.source === 'stream' && streamed.limits.weekly.percentage === 47,
+			'stream fills the missing session alongside a live weekly reading');
+	}
+
+	{
+		const { UsageUI, sandbox } = createUsageUISandbox();
+		let now = 1000;
+		let requests = 0;
+		sandbox.Date = { now: () => now };
+		sandbox.sendBackgroundMessage = async () => { requests++; };
+		const ui = Object.create(UsageUI.prototype);
+		ui.state = { usageData: { subscriptionTier: 'claude_pro', readingState: 'empty' } };
+		for (const elapsed of [0, 29999, 30000, 60000, 89999, 90000]) {
+			now = 1000 + elapsed;
+			ui.checkLoadError();
+		}
+		assert(requests === 3, 'paid empty responses retry immediately then after 30 and 60 seconds');
+		ui.state.usageData.readingState = 'complete';
+		ui.checkLoadError();
+		assert(ui.state.loadErrorRefresh === null, 'fresh readings clear retry backoff');
+		ui.state.usageData = { subscriptionTier: 'claude_free', readingState: 'empty' };
+		ui.checkLoadError();
+		assert(requests === 3, 'a normal empty response on free does not trigger a retry loop');
+	}
+
 	// A6: a failed free-plan fetch is an error notice, and a good one is not retried.
 	{
 		const { UsageSection } = createUsageUISandbox();

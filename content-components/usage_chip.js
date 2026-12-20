@@ -181,6 +181,9 @@ b[data-severity]{color:var(--bar)}
 				const severity = getSeverity(meter.percent);
 				for (const el of group) el.hidden = !meter.visible;
 				reset.hidden = !meter.visible;
+				for (const el of [value, fill].filter(Boolean)) el.style.opacity = meter.retained ? '0.65' : '';
+				if (meter.retained) value.title = meter.retained;
+				else value.removeAttribute('title');
 				value.textContent = meter.percent == null ? '—' : Math.round(meter.percent) + '%';
 				value.setAttribute('aria-label', (i ? 'Weekly ' : 'Session ') + value.textContent);
 				value.setAttribute('data-meter', meterKey);
@@ -513,16 +516,20 @@ class UsageChip {
 		const meters = FREE_PLAN_WINDOWS.map(key => {
 			const limit = data?.limits[key];
 			const waiting = isFreeWindowWaiting(data, limit);
-			const percent = waiting || !Number.isFinite(limit?.percentage) ? null : limit.percentage;
+			const expired = limit?.validUntil && limit.validUntil <= now;
+			const percent = waiting || expired || !Number.isFinite(limit?.percentage) ? null : limit.percentage;
 			const minutes = Math.ceil((limit?.resetsAt - now) / 60000);
 			const hours = Math.floor(minutes / 60);
 			const time = minutes > 0 ? (hours >= 24 ? Math.floor(hours / 24) + 'd ' + hours % 24 + 'h' :
 				hours + 'h ' + minutes % 60 + 'm') : '—';
 			const reset = waiting ? localize('usage.starts_next_message') : minutes > 0 ? clock(limit.resetsAt, key === 'weekly') : '—';
-			return { visible: prefs[key] !== false, percent, time, reset };
+			const retained = percent != null && limit.source && limit.readingAt
+				? 'Last known · ' + clock(limit.readingAt, true) : null;
+			return { visible: prefs[key] !== false, percent, time, reset, retained };
 		});
 		const peak = showPeakBadge && meters[0].percent != null && isPeakHours() && !data.isSpendingCredits(currentModel);
-		const stamp = data?.loadError ? localize('settings.refresh_error') : data?.readingAt ?
+		const cachedMeter = meters.find(meter => meter.retained);
+		const stamp = cachedMeter ? cachedMeter.retained : data?.loadError ? localize('settings.refresh_error') : data?.readingAt ?
 			(data.retainedReading ? 'Retained reading' : 'Last reading') + ' · ' + clock(data.readingAt) : localize('sheet.waiting');
 		const plan = (data?.subscriptionTier || '').replace(/^claude_/, '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 		const model = { meters, peak, expanded: !collapsed, stamp, plan };

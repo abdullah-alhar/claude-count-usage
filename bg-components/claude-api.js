@@ -82,55 +82,74 @@ function mergeSseWindow(previous, incoming) {
 
 // Called from background.js when the completion stream reports usage.
 //
-// Stored for every tier: a paid /usage that fails would otherwise leave the bars empty even though
-// the completion stream just told us the real windows. The snapshot is only consulted when /usage
-// reports no limits (see applySseUsageFallback), so a healthy response always wins.
+// Keep the original observation time when a stream update omits a window.
 export async function storeSseUsage(api, limits) {
 	if (!api?.orgId || !limits) return;
-
-	const orgId = api.orgId;
-	const previous = await sseUsageCache.get(orgId) || {};
-	await sseUsageCache.set(orgId, {
-		readingAt: Date.now(),
-		session: mergeSseWindow(previous.session, limits.session),
-		weekly: mergeSseWindow(previous.weekly, limits.weekly)
-	}, SSE_USAGE_TTL);
-	await Log("Stored stream usage for:", orgId, limits);
+	const previous = await sseUsageCache.get(api.orgId) || {};
+	const readingAt = Date.now();
+	const snapshot = { readingAt };
+	for (const key of ['session', 'weekly']) {
+		const limit = mergeSseWindow(previous[key], limits[key]);
+		if (limit) snapshot[key] = { ...limit, readingAt: limit === previous[key]
+			? limit.readingAt || previous.readingAt : readingAt };
+	}
+	await sseUsageCache.set(api.orgId, snapshot, SSE_USAGE_TTL);
 }
 
-// claude.ai reports no limits at all on the free plan - /usage answers 200 with every field null
-// and an empty `limits` array - while the completion stream still carries real 5h and 7d windows.
-// Stand the stored stream snapshot in when the endpoint gave us nothing, on any tier: a paid
-// /usage that failed is indistinguishable from "nothing reported" here, and showing the stream's
-// own reading beats an empty box.
-async function applySseUsageFallback(usageData, api) {
-	if (usageData.getActiveLimits().length > 0) return;
+const usageWindows = ['session', 'weekly'];
 
-	const stored = await sseUsageCache.get(usageData.orgId);
-	if (!stored) return;
+function usableWindow(limit, now) {
+	return Number.isFinite(limit?.percentage) && (limit.resetsAt == null || limit.resetsAt > now);
+}
 
-	// A window whose reset has passed is not "stale data to refresh" - there is no active window at
-	// all until the next message, and its true figure is unknowable until then. Dropping it also
-	// stops UsageUI.checkExpiredLimits() asking for a refresh that can only ever return this same
-	// snapshot, which would otherwise retry on its backoff up to the five-minute ceiling forever.
+// Fill gaps independently. A fresh API value (including zero) always wins.
+// An empty success must never replace a good reading or advance its timestamp.
+async function applySseUsageFallback(data) {
 	const now = Date.now();
-	const applied = [];
-	for (const key of ['session', 'weekly']) {
-		const limit = stored[key];
-		if (!limit?.resetsAt || limit.resetsAt <= now) continue;
-		usageData.limits[key] = { ...limit };
-		if (key === 'session') usageData.sessionFromCache = true;
-		applied.push(key);
+	const fresh = usageWindows.filter(key => usableWindow(data.limits[key], now));
+	const cached = data.orgId ? await lastGoodUsage.get(data.orgId).catch(() => null) : null;
+	const compatible = cached && (cached.subscriptionTier === data.subscriptionTier ||
+		data.subscriptionTier === 'unknown');
+	const stream = data.orgId && fresh.length < usageWindows.length
+		? await sseUsageCache.get(data.orgId).catch(() => null) : null;
+	const saved = {};
+	const times = [];
+	for (const key of usageWindows) {
+		const old = compatible && cached.limits?.[key];
+		if (fresh.includes(key)) {
+			saved[key] = { ...data.limits[key], readingAt: now };
+			continue;
+		}
+		const candidates = [];
+		for (const [limit, time, source] of [[old, cached?.readingAt, 'cache'], [stream?.[key], stream?.readingAt, 'stream']]) {
+			if (!usableWindow(limit, now)) continue;
+			const readingAt = limit.readingAt || time;
+			if (!Number.isFinite(readingAt)) continue;
+			// A missing reset time must not make a cached reading permanent.
+			const validUntil = limit.resetsAt ?? readingAt + (key === 'session' ? 5 : 168) * 3600000;
+			if (validUntil <= now) continue;
+			if (source === 'cache') saved[key] = { ...limit, readingAt };
+			candidates.push({ ...limit, readingAt, source, validUntil });
+		}
+		const best = candidates.sort((a, b) => b.readingAt - a.readingAt)[0];
+		if (!best) continue;
+		data.limits[key] = best;
+		times.push(best.readingAt);
+		if (key === 'session') data.sessionFromCache = true;
 	}
-
-	// These percentages only advance when a message is sent, since sending is the only thing that
-	// refreshes them. Between messages they are a floor, never an overstatement - usage within a
-	// window only ever rises.
-	if (applied.length) {
-		usageData.readingAt = stored.readingAt || null;
-		usageData.retainedReading = true;
+	if (times.length) {
+		data.retainedReading = true;
+		data.readingAt = Math.min(...times);
 	}
-	if (applied.length) await Log("Applied stream usage fallback for:", usageData.orgId, applied);
+	if (data.orgId && fresh.length) {
+		await lastGoodUsage.set(data.orgId, {
+			subscriptionTier: compatible && data.subscriptionTier === 'unknown' ? cached.subscriptionTier : data.subscriptionTier,
+			limits: saved, readingAt: now
+		}, SSE_USAGE_TTL).catch(() => {});
+	}
+	if (!data.loadError) {
+		data.readingState = fresh.length === 2 ? 'complete' : fresh.length ? 'partial' : 'empty';
+	}
 }
 
 // Pure HTTP/API layer
@@ -199,6 +218,9 @@ class ClaudeAPI {
 	async getUsageData() {
 		try {
 			const usageLimitsResponse = await this.getUsageLimits();
+			if (usageLimitsResponse?.status >= 400) {
+				throw Object.assign(new Error('Usage request failed'), { status: usageLimitsResponse.status });
+			}
 			if (!usageLimitsResponse || usageLimitsResponse.error) {
 				throw new Error(usageLimitsResponse?.error?.message || 'Usage response contains error');
 			}
@@ -214,10 +236,7 @@ class ClaudeAPI {
 			// Every consumer - the tab push, the popup, reset notifications - comes through here, so the
 			// free-plan fallback is applied once, in the one place that owns building a UsageData.
 			if (usageData.getActiveLimits().length || usageData.hasExtraUsageConfigured()) usageData.readingAt = Date.now();
-			await applySseUsageFallback(usageData, this);
-			if (usageData.subscriptionTier !== 'claude_free') {
-				await lastGoodUsage.set(this.orgId, usageData.toJSON(), SSE_USAGE_TTL);
-			}
+			await applySseUsageFallback(usageData);
 			return usageData;
 		} catch (err) {
 			await Log("warn", "getUsageData failed:", err);
@@ -230,13 +249,9 @@ class ClaudeAPI {
 				fetchSuccess: false,
 				errorDetails: err.message || String(err)
 			});
-			const previous = await lastGoodUsage.get(this.orgId);
-			if (previous && subscriptionTier !== 'claude_free' &&
-				(subscriptionTier === 'unknown' || previous.subscriptionTier === subscriptionTier)) {
-				Object.assign(errorUsage, UsageData.fromJSON({ ...previous, loadError: true,
-					fetchSuccess: false, errorDetails: errorUsage.errorDetails }));
-			}
-			await applySseUsageFallback(errorUsage, this);
+			errorUsage.readingState = Number.isInteger(err.status) ? 'http-' + err.status :
+				err instanceof SyntaxError ? 'invalid-json' : 'fetch-error';
+			await applySseUsageFallback(errorUsage);
 			return errorUsage;
 		}
 	}
