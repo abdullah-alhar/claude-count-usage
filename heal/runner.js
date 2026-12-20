@@ -6,7 +6,33 @@
 const defaultFs = require('fs');
 const path = require('path');
 const os = require('os');
+const { spawnSync: defaultSpawnSync } = require('child_process');
 const { PATCH_VERSION, checkPatch, resolveClaudeInstall } = require('./check.js');
+
+const NOTIFY_TITLE = 'Claude Count Usage';
+const NOTIFY_RESTORED = 'Usage counter restored after a Claude update';
+const NOTIFY_FAILED = 'Usage counter could not be restored; Claude was left unchanged';
+
+function escapeAppleScriptString(str) {
+  return String(str || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/[\r\n]+/g, ' ');
+}
+
+function notify(title, message, { platform = os.platform(), run = defaultSpawnSync } = {}) {
+  if (platform !== 'darwin') return false;
+  const safeTitle = escapeAppleScriptString(title);
+  const safeMessage = escapeAppleScriptString(message);
+  try {
+    const res = run('osascript', ['-e', `display notification "${safeMessage}" with title "${safeTitle}"`], {
+      stdio: 'ignore',
+    });
+    return res ? res.status === 0 : true;
+  } catch {
+    return false;
+  }
+}
 
 const LOCK_STALE_MS = 10 * 60 * 1000;
 const LOG_MAX_BYTES = 200 * 1024;
@@ -204,6 +230,10 @@ if (typeof module !== 'undefined' && module.exports) {
     EXIT_OK,
     EXIT_ERROR,
     EXIT_RETRY_LATER,
+    NOTIFY_TITLE,
+    NOTIFY_RESTORED,
+    NOTIFY_FAILED,
+    notify,
     createHealLogger,
     acquireHealLock,
     deriveAppPathFromAsar,

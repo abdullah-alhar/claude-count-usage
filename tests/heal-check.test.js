@@ -26,6 +26,10 @@ const {
   EXIT_OK,
   EXIT_ERROR,
   EXIT_RETRY_LATER,
+  NOTIFY_TITLE,
+  NOTIFY_RESTORED,
+  NOTIFY_FAILED,
+  notify,
   createHealLogger,
   runHeal,
 } = require('../heal/runner.js');
@@ -514,4 +518,97 @@ test('healMode never kills Claude and aborts with exit 75 if Claude starts befor
   });
   assert.equal(rOk.exitCode, EXIT_OK);
   assert.equal(rOk.action, 'healed');
+});
+
+test('notify runs escaped osascript on darwin and is a no-op on win32', () => {
+  const calls = [];
+  const run = (cmd, args) => { calls.push({ cmd, args }); return { status: 0 }; };
+
+  assert.equal(notify('Title "Q" \\ B', 'Line1\nLine2', { platform: 'darwin', run }), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, 'osascript');
+  assert.equal(calls[0].args[0], '-e');
+  assert.equal(calls[0].args[1], 'display notification "Line1 Line2" with title "Title \\"Q\\" \\\\ B"');
+
+  assert.equal(notify('Title', 'Message', { platform: 'win32', run }), false);
+  assert.equal(calls.length, 1);
+});
+
+test('finalizeMacHealInstall verifies statically, rolls back on each failure, and notifies safely', t => {
+  const baseCases = [
+    { name: 'marker-fail', checkState: 'stale', plistHash: 'abc123', headerHash: 'abc123', codesignStatus: 0, expectedFail: 'marker' },
+    { name: 'plist-fail', checkState: 'patched', plistHash: 'mismatch', headerHash: 'abc123', codesignStatus: 0, expectedFail: 'plist-integrity' },
+    { name: 'codesign-fail', checkState: 'patched', plistHash: 'abc123', headerHash: 'abc123', codesignStatus: 1, expectedFail: 'codesign' },
+    { name: 'all-pass', checkState: 'patched', plistHash: 'ABC123', headerHash: 'abc123', codesignStatus: 0, expectedFail: null },
+  ];
+
+  for (const tc of baseCases) {
+    const dir = tempDir(t);
+    const appPath = path.join(dir, 'AppBundle');
+    const stage = path.join(dir, 'stage');
+    const previous = path.join(stage, 'previous');
+    const asarPath = path.join(appPath, 'Contents', 'Resources', 'app.asar');
+    fs.mkdirSync(appPath, { recursive: true });
+    fs.mkdirSync(previous, { recursive: true });
+    fs.writeFileSync(path.join(appPath, 'marker.txt'), 'new');
+    fs.writeFileSync(path.join(previous, 'marker.txt'), 'old');
+
+    const notifications = [];
+    const logged = [];
+    let cleaned = 0;
+    const renameCalls = [];
+    const trackingFs = {
+      renameSync: (from, to) => {
+        renameCalls.push([from, to]);
+        fs.renameSync(from, to);
+      },
+    };
+
+    const run = () => injector.finalizeMacHealInstall({
+      appPath,
+      asarPath,
+      previous,
+      stage,
+      exists: true,
+      expectedPatchVersion: PATCH_VERSION,
+      fsImpl: trackingFs,
+      checkPatchFn: () => ({ state: tc.checkState, details: 'detail-secret-path' }),
+      readPlistHashFn: () => tc.plistHash,
+      computeHashFn: () => tc.headerHash,
+      codesignFn: () => ({ status: tc.codesignStatus }),
+      notifyFn: (title, message) => notifications.push({ title, message }),
+      cleanupFn: () => { cleaned++; },
+      logError: (msg) => logged.push(msg),
+    });
+
+    if (tc.expectedFail) {
+      assert.throws(run, err => err.exitCode === 1 && err.failedCheck === tc.expectedFail, tc.name);
+      assert.equal(renameCalls.length, 2, `${tc.name}: expected app->failed and previous->app`);
+      assert.equal(renameCalls[0][0], appPath);
+      assert.equal(renameCalls[0][1], path.join(stage, 'failed.app'));
+      assert.equal(renameCalls[1][0], previous);
+      assert.equal(renameCalls[1][1], appPath);
+      assert.equal(fs.readFileSync(path.join(appPath, 'marker.txt'), 'utf8'), 'old', `${tc.name}: restored previous`);
+      assert.equal(cleaned, 0);
+      assert.equal(logged.length, 1);
+      assert.deepEqual(notifications, [{ title: NOTIFY_TITLE, message: NOTIFY_FAILED }]);
+    } else {
+      const res = run();
+      assert.equal(res.ok, true);
+      assert.equal(renameCalls.length, 0);
+      assert.equal(fs.readFileSync(path.join(appPath, 'marker.txt'), 'utf8'), 'new');
+      assert.equal(cleaned, 1);
+      assert.equal(logged.length, 0);
+      assert.deepEqual(notifications, [{ title: NOTIFY_TITLE, message: NOTIFY_RESTORED }]);
+    }
+
+    // Confirm notifications never contain file paths or error details.
+    for (const n of notifications) {
+      assert.ok(!n.message.includes('/'), `${tc.name}: message contains slash`);
+      assert.ok(!n.message.includes('\\'), `${tc.name}: message contains backslash`);
+      assert.ok(!n.message.includes('detail-secret-path'), `${tc.name}: message leaked detail`);
+      assert.ok(!n.message.includes('mismatch'), `${tc.name}: message leaked error`);
+      assert.ok(!n.message.includes('codesign'), `${tc.name}: message leaked error`);
+    }
+  }
 });

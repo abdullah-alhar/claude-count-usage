@@ -30,7 +30,7 @@ const {
   resolveClaudeInstall,
 } = require('./heal/check.js');
 const { registerHealScheduler, unregisterHealScheduler } = require('./heal/scheduler.js');
-const { runHeal } = require('./heal/runner.js');
+const { runHeal, notify, NOTIFY_TITLE, NOTIFY_RESTORED, NOTIFY_FAILED } = require('./heal/runner.js');
 
 const MARKER = '// __CLAUDE_COUNT_USAGE_WRAPPER__';
 const RUNTIME_FILES = ['wrapper-runtime.js', 'ccu-update.js'];
@@ -1948,6 +1948,94 @@ function saveCrashEvidence(appPath, selfTestResult) {
   return evidencePath;
 }
 
+function verifyMacHealStatic({
+  appPath,
+  asarPath,
+  expectedPatchVersion = PATCH_VERSION,
+  checkPatchFn = checkPatch,
+  readPlistHashFn = readInfoPlistHash,
+  computeHashFn = computeAsarHeaderHash,
+  codesignFn = (target) => spawnSync('codesign', ['--verify', '--deep', '--strict', target], { encoding: 'utf8' }),
+} = {}) {
+  const markerCheck = checkPatchFn({ asarPath, expectedPatchVersion });
+  if (!markerCheck || markerCheck.state !== 'patched') {
+    const state = markerCheck ? markerCheck.state : 'unknown';
+    const details = markerCheck ? markerCheck.details : 'no result';
+    return { ok: false, failedCheck: 'marker', reason: `checkPatch returned ${state}: ${details}` };
+  }
+
+  let plistHash = null;
+  let headerHash = null;
+  try {
+    plistHash = readPlistHashFn(appPath);
+    headerHash = computeHashFn(asarPath);
+  } catch (err) {
+    return { ok: false, failedCheck: 'plist-integrity', reason: `Integrity hash check failed: ${err.message || err}` };
+  }
+  if (!plistHash || !headerHash || String(plistHash).toLowerCase() !== String(headerHash).toLowerCase()) {
+    return {
+      ok: false,
+      failedCheck: 'plist-integrity',
+      reason: `Info.plist ElectronAsarIntegrity (${plistHash || 'missing'}) does not match ASAR header hash (${headerHash || 'missing'})`,
+    };
+  }
+
+  let codesignResult = null;
+  try {
+    codesignResult = codesignFn(appPath);
+  } catch (err) {
+    return { ok: false, failedCheck: 'codesign', reason: `codesign verify threw: ${err.message || err}` };
+  }
+  const status = typeof codesignResult === 'number' ? codesignResult : codesignResult?.status;
+  if (status !== 0) {
+    return { ok: false, failedCheck: 'codesign', reason: `codesign --verify --deep --strict exited with status ${status}` };
+  }
+
+  return { ok: true };
+}
+
+function finalizeMacHealInstall({
+  appPath,
+  asarPath,
+  previous,
+  stage,
+  exists,
+  expectedPatchVersion = PATCH_VERSION,
+  fsImpl = fs,
+  checkPatchFn = checkPatch,
+  readPlistHashFn = readInfoPlistHash,
+  computeHashFn = computeAsarHeaderHash,
+  codesignFn,
+  notifyFn = notify,
+  cleanupFn = cleanupMacLeftovers,
+  logError = (msg) => console.error(msg),
+} = {}) {
+  const staticCheck = verifyMacHealStatic({
+    appPath,
+    asarPath,
+    expectedPatchVersion,
+    checkPatchFn,
+    readPlistHashFn,
+    computeHashFn,
+    codesignFn,
+  });
+  if (!staticCheck.ok) {
+    const failedApp = path.join(stage, 'failed.app');
+    fsImpl.renameSync(appPath, failedApp);
+    if (exists) fsImpl.renameSync(previous, appPath);
+    logError(`macOS heal static verification failed (${staticCheck.failedCheck}): ${staticCheck.reason}`);
+    notifyFn(NOTIFY_TITLE, NOTIFY_FAILED);
+    const err = new Error(`macOS heal static verification failed (${staticCheck.failedCheck}). Rolled back.`);
+    err.exitCode = 1;
+    err.failedCheck = staticCheck.failedCheck;
+    err.reason = staticCheck.reason;
+    throw err;
+  }
+  cleanupFn(appPath);
+  notifyFn(NOTIFY_TITLE, NOTIFY_RESTORED);
+  return { ok: true };
+}
+
 async function installMacDesktop(extensionDir, options = {}) {
   const healMode = !!options.healMode;
   const checkRunning = options.isClaudeRunning || isClaudeRunning;
@@ -2034,17 +2122,34 @@ async function installMacDesktop(extensionDir, options = {}) {
     }
     clearServiceWorkerCache();
     if (!alreadyPatched) {
-      const selfTest = await launchSelfTest(appPath);
-      if (!selfTest.ok) {
-        // Keep the old bundle until the new one has proven it can start. If it cannot, put the
-        // previous app back and leave the crash evidence where the installer can point at it.
-        const failedApp = path.join(stage, 'failed.app');
-        fs.renameSync(appPath, failedApp);
-        if (exists) fs.renameSync(previous, appPath);
-        const evidencePath = saveCrashEvidence(failedApp, selfTest);
-        throw new Error(`Claude Desktop failed its launch self-test. The install was rolled back${exists ? ' to your previous Claude.app' : ''}. Crash evidence: ${evidencePath}`);
+      if (healMode) {
+        finalizeMacHealInstall({
+          appPath,
+          asarPath: path.join(appPath, asarRelative),
+          previous,
+          stage,
+          exists,
+          expectedPatchVersion: options.patchVersion || PATCH_VERSION,
+          checkPatchFn: options.checkPatchFn || checkPatch,
+          readPlistHashFn: options.readPlistHashFn || readInfoPlistHash,
+          computeHashFn: options.computeHashFn || computeAsarHeaderHash,
+          codesignFn: options.codesignFn,
+          notifyFn: options.notifyFn || notify,
+          cleanupFn: options.cleanupFn || cleanupMacLeftovers,
+        });
+      } else {
+        const selfTest = await launchSelfTest(appPath);
+        if (!selfTest.ok) {
+          // Keep the old bundle until the new one has proven it can start. If it cannot, put the
+          // previous app back and leave the crash evidence where the installer can point at it.
+          const failedApp = path.join(stage, 'failed.app');
+          fs.renameSync(appPath, failedApp);
+          if (exists) fs.renameSync(previous, appPath);
+          const evidencePath = saveCrashEvidence(failedApp, selfTest);
+          throw new Error(`Claude Desktop failed its launch self-test. The install was rolled back${exists ? ' to your previous Claude.app' : ''}. Crash evidence: ${evidencePath}`);
+        }
+        cleanupMacLeftovers(appPath);
       }
-      cleanupMacLeftovers(appPath);
     }
     if (fs.existsSync(previous)) fs.rmSync(previous, { recursive: true });
     console.log(`Claude Count ${readExtensionVersion(extensionDir)} installed in ${appPath}.`);
@@ -2524,5 +2629,8 @@ module.exports = {
   checkPatch,
   resolveClaudeInstall,
   isClaudeRunning,
-  ClaudeRunningError
+  ClaudeRunningError,
+  verifyMacHealStatic,
+  finalizeMacHealInstall,
+  notify
 };
