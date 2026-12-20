@@ -2094,6 +2094,16 @@ function safeRealpath(targetPath, realpathFn = fs.realpathSync) {
   }
 }
 
+function isSameOrNestedPath(a, b) {
+  const segsA = path.resolve(a).toLowerCase().split(path.sep).filter(Boolean);
+  const segsB = path.resolve(b).toLowerCase().split(path.sep).filter(Boolean);
+  const minLen = Math.min(segsA.length, segsB.length);
+  for (let i = 0; i < minLen; i++) {
+    if (segsA[i] !== segsB[i]) return false;
+  }
+  return true;
+}
+
 function resolveHealOverrides({
   appPath = null,
   allowReal = false,
@@ -2150,17 +2160,18 @@ function resolveHealOverrides({
     const resolvedRuntimeDir = path.resolve(rawRuntimeDir);
     const canonicalRuntimeDir = safeRealpath(resolvedRuntimeDir, realpath);
     const realRuntimeDir = path.resolve(path.join(homedir, 'Library', 'Application Support', 'ClaudeCountUsage'));
-    const forbiddenRuntime = new Set([
-      realRuntimeDir.toLowerCase(),
-      safeRealpath(realRuntimeDir, realpath).toLowerCase(),
-    ]);
-    const isRealRuntime = forbiddenRuntime.has(resolvedRuntimeDir.toLowerCase()) || forbiddenRuntime.has(canonicalRuntimeDir.toLowerCase());
+    const canonicalRealRuntimeDir = safeRealpath(realRuntimeDir, realpath);
+    const candidateRuntimeDirs = [resolvedRuntimeDir, canonicalRuntimeDir];
+    const forbiddenRuntimeDirs = [realRuntimeDir, canonicalRealRuntimeDir];
+    const isRealRuntime = candidateRuntimeDirs.some(candidate =>
+      forbiddenRuntimeDirs.some(forbidden => isSameOrNestedPath(candidate, forbidden))
+    );
     if (isRealRuntime && !allowReal) {
       return {
         ok: false,
         enabled: true,
         appPath: resolvedAppPath,
-        error: `Refusing to run --heal --app-path with CCU_RUNTIME_DIR pointing to real ClaudeCountUsage (${resolvedRuntimeDir}). Pass --i-know-this-is-real to override.`,
+        error: `Refusing to run --heal --app-path with CCU_RUNTIME_DIR equal to, inside, or containing real ClaudeCountUsage (${resolvedRuntimeDir}). Pass --i-know-this-is-real to override.`,
       };
     }
     runtimeDir = resolvedRuntimeDir;
