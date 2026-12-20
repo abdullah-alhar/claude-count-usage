@@ -1,0 +1,435 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const {
+  MARKER_FILENAME,
+  TOOL_NAME,
+  buildMarkerPayload,
+  checkPatch,
+  compareSemver,
+  resolveClaudeInstall,
+  readExpectedPayloadVersion,
+} = require('../heal/check.js');
+const {
+  buildLaunchAgentPlist,
+  buildSchtasksCommands,
+} = require('../heal/scheduler.js');
+const {
+  LOCK_STALE_MS,
+  LOG_MAX_BYTES,
+  EXIT_OK,
+  EXIT_ERROR,
+  EXIT_RETRY_LATER,
+  createHealLogger,
+  runHeal,
+} = require('../heal/runner.js');
+const injector = require('../desktop-injector.js');
+const updater = require('../ccu-update.js');
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccu-heal-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// Same ASAR packing format as desktop-injector.js and build/ccu-fixture/asar.js
+function buildFixtureAsar(asarPath, filesMap) {
+  const header = { files: {} };
+  const buffers = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(filesMap)) {
+    const buf = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+    const hash = crypto.createHash('sha256').update(buf).digest('hex');
+    header.files[name] = {
+      offset: String(offset),
+      size: buf.length,
+      integrity: { algorithm: 'SHA256', hash, blockSize: 4194304, blocks: [hash] },
+    };
+    buffers.push(buf);
+    offset += buf.length;
+  }
+  const headerBuf = Buffer.from(JSON.stringify(header), 'utf8');
+  const padding = (4 - (headerBuf.length % 4)) % 4;
+  const payloadSize = 8 + headerBuf.length + padding;
+  const prefix = Buffer.alloc(16);
+  prefix.writeUInt32LE(4, 0);
+  prefix.writeUInt32LE(payloadSize, 4);
+  prefix.writeUInt32LE(payloadSize - 4, 8);
+  prefix.writeUInt32LE(headerBuf.length, 12);
+  fs.mkdirSync(path.dirname(asarPath), { recursive: true });
+  fs.writeFileSync(asarPath, Buffer.concat([prefix, headerBuf, Buffer.alloc(padding), ...buffers]));
+  return asarPath;
+}
+
+function makeFakeExtensionDir(dir, version = '2.0.1') {
+  const extDir = path.join(dir, 'ext');
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.writeFileSync(path.join(extDir, 'manifest.json'), JSON.stringify({ name: 'Claude Count Usage', version }));
+  fs.writeFileSync(path.join(extDir, 'manifest_electron.json'), JSON.stringify({ name: 'Claude Count Usage', version }));
+  fs.writeFileSync(path.join(extDir, 'wrapper-runtime.js'), '// stub\n');
+  fs.writeFileSync(path.join(extDir, 'ccu-update.js'), '// stub\n');
+  return extDir;
+}
+
+test('checkPatch states: missing, unpatched, patched, stale, error', t => {
+  const dir = tempDir(t);
+  const currentVersion = readExpectedPayloadVersion();
+  assert.ok(currentVersion, 'expected repo version to be readable');
+
+  // missing
+  assert.equal(checkPatch({ asarPath: path.join(dir, 'does-not-exist.asar'), expectedPayloadVersion: currentVersion }).state, 'missing');
+
+  // unpatched (valid asar, no marker)
+  const unpatched = buildFixtureAsar(path.join(dir, 'unpatched.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
+    'index.js': 'console.log("hello");\n',
+  });
+  assert.equal(checkPatch({ asarPath: unpatched, expectedPayloadVersion: currentVersion }).state, 'unpatched');
+
+  // patched (marker matches expected version)
+  const patched = buildFixtureAsar(path.join(dir, 'patched.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
+    'index.js': 'console.log("hello");\n',
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: currentVersion, claudeVersion: '1.10.0' })),
+  });
+  const patchedRes = checkPatch({ asarPath: patched, expectedPayloadVersion: currentVersion });
+  assert.equal(patchedRes.state, 'patched');
+  assert.equal(patchedRes.marker.tool, TOOL_NAME);
+
+  // stale (older marker version)
+  const stale = buildFixtureAsar(path.join(dir, 'stale.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
+    'index.js': 'console.log("hello");\n',
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '1.0.0', claudeVersion: '1.10.0' })),
+  });
+  assert.equal(checkPatch({ asarPath: stale, expectedPayloadVersion: currentVersion }).state, 'stale');
+
+  // non-asar / corrupt file -> error
+  const corrupt = path.join(dir, 'corrupt.asar');
+  fs.writeFileSync(corrupt, 'this is not an asar archive at all');
+  assert.equal(checkPatch({ asarPath: corrupt, expectedPayloadVersion: currentVersion }).state, 'error');
+});
+
+test('checkPatch reads only the ASAR header and marker bytes, never the whole file', t => {
+  const dir = tempDir(t);
+  const bigPayload = Buffer.alloc(2 * 1024 * 1024, 0x41); // 2 MB dummy blob
+  const markerText = JSON.stringify(buildMarkerPayload({ payloadVersion: '2.0.1', claudeVersion: '1.10.0' }));
+  const asarPath = buildFixtureAsar(path.join(dir, 'big.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
+    'big.bin': bigPayload,
+    [MARKER_FILENAME]: markerText,
+  });
+
+  const fileSize = fs.statSync(asarPath).size;
+  const reads = [];
+  const spyFs = {
+    existsSync: (...args) => fs.existsSync(...args),
+    openSync: (...args) => fs.openSync(...args),
+    fstatSync: (...args) => fs.fstatSync(...args),
+    closeSync: (...args) => fs.closeSync(...args),
+    readSync(fd, buf, offset, length, position) {
+      reads.push({ length, position });
+      return fs.readSync(fd, buf, offset, length, position);
+    },
+  };
+
+  const result = checkPatch({ asarPath, expectedPayloadVersion: '2.0.1', fsImpl: spyFs });
+  assert.equal(result.state, 'patched');
+  const totalBytesRead = reads.reduce((sum, r) => sum + r.length, 0);
+  assert.ok(totalBytesRead < 4096, `expected tiny header+marker read, got ${totalBytesRead} bytes (file is ${fileSize})`);
+  assert.ok(totalBytesRead < fileSize / 100);
+});
+
+test('patchAsar writes .ccu-marker.json inside integrity-covered header (hash changes, no hash in marker)', async t => {
+  const dir = tempDir(t);
+  const fakeHome = path.join(dir, 'home');
+  fs.mkdirSync(fakeHome, { recursive: true });
+  t.mock.method(os, 'homedir', () => fakeHome);
+  t.mock.method(console, 'log', () => {});
+
+  const asarPath = buildFixtureAsar(path.join(dir, 'resources', 'app.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.5', main: 'index.js' }),
+    'index.js': 'console.log("orig");\n',
+  });
+  const extDir = makeFakeExtensionDir(dir, '2.0.1');
+  const unpatchedHash = injector.computeAsarHeaderHash(asarPath);
+
+  // Use a temp backup path inside fakeHome (via mocked os.homedir)
+  assert.ok(injector.asarBackupPath(asarPath).startsWith(os.platform() === 'darwin' ? fakeHome : dir));
+
+  await injector.patchAsar(asarPath, extDir);
+  const patchedHash = injector.computeAsarHeaderHash(asarPath);
+  assert.notEqual(patchedHash, unpatchedHash, 'header integrity hash must change after adding marker and wrapper');
+
+  const check = checkPatch({ asarPath, expectedPayloadVersion: '2.0.1' });
+  assert.equal(check.state, 'patched');
+  assert.equal(check.marker.payloadVersion, '2.0.1');
+  assert.equal(check.marker.claudeVersion, '1.10.5');
+  assert.equal(check.marker.tool, TOOL_NAME);
+  assert.ok(!Number.isNaN(Date.parse(check.marker.patchedAt)));
+  assert.equal('hash' in check.marker, false);
+  assert.equal('integrityHash' in check.marker, false);
+  assert.equal(JSON.stringify(check.marker).includes(patchedHash), false);
+});
+
+test('runHeal decision table and dry-run behavior with injected deps', async t => {
+  const dir = tempDir(t);
+  const unpatched = buildFixtureAsar(path.join(dir, 'unpatched.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
+    'index.js': 'console.log(1);\n',
+  });
+  const patched = buildFixtureAsar(path.join(dir, 'patched.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
+    'index.js': 'console.log(1);\n',
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '2.0.1', claudeVersion: '1.0.0' })),
+  });
+  const stale = buildFixtureAsar(path.join(dir, 'stale.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
+    'index.js': 'console.log(1);\n',
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '1.9.0', claudeVersion: '1.0.0' })),
+  });
+  const corrupt = path.join(dir, 'corrupt.asar');
+  fs.writeFileSync(corrupt, 'nope');
+
+  const writePatchedMarker = (targetAsar) => {
+    buildFixtureAsar(targetAsar, {
+      'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
+      'index.js': 'console.log(1);\n',
+      [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '2.0.1', claudeVersion: '1.0.0' })),
+    });
+  };
+
+  // 1. unpatched + not running -> installFn called once, exit 0
+  let calls = 0;
+  const r1 = await runHeal({
+    root: path.join(dir, 'r1'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: unpatched }),
+    isClaudeRunning: () => false,
+    installFn: async (inst) => { calls++; writePatchedMarker(inst.asarPath); },
+  });
+  assert.equal(calls, 1);
+  assert.equal(r1.exitCode, EXIT_OK);
+  assert.equal(r1.action, 'healed');
+
+  // Re-create unpatched for next cases
+  buildFixtureAsar(unpatched, {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
+    'index.js': 'console.log(1);\n',
+  });
+
+  // 2. unpatched + running -> installFn not called, exit 75
+  calls = 0;
+  const r2 = await runHeal({
+    root: path.join(dir, 'r2'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: unpatched }),
+    isClaudeRunning: () => true,
+    installFn: async () => { calls++; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(r2.exitCode, EXIT_RETRY_LATER);
+
+  // 3. patched -> installFn not called, exit 0
+  calls = 0;
+  const r3 = await runHeal({
+    root: path.join(dir, 'r3'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: patched }),
+    isClaudeRunning: () => false,
+    installFn: async () => { calls++; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(r3.exitCode, EXIT_OK);
+
+  // 4. stale + not running -> installFn called once, exit 0
+  calls = 0;
+  const r4 = await runHeal({
+    root: path.join(dir, 'r4'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: stale }),
+    isClaudeRunning: () => false,
+    installFn: async (inst) => { calls++; writePatchedMarker(inst.asarPath); },
+  });
+  assert.equal(calls, 1);
+  assert.equal(r4.exitCode, EXIT_OK);
+
+  // 5. lock held -> installFn not called
+  const lockRoot = path.join(dir, 'r5');
+  fs.mkdirSync(lockRoot, { recursive: true });
+  fs.writeFileSync(path.join(lockRoot, 'heal.lock'), JSON.stringify({ pid: 999 }));
+  calls = 0;
+  const r5 = await runHeal({
+    root: lockRoot,
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: unpatched }),
+    isClaudeRunning: () => false,
+    installFn: async () => { calls++; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(r5.action, 'locked');
+
+  // 5b. stale lock (>10 minutes) is ignored and replaced
+  const staleLockRoot = path.join(dir, 'r5b');
+  fs.mkdirSync(staleLockRoot, { recursive: true });
+  const staleLockFile = path.join(staleLockRoot, 'heal.lock');
+  fs.writeFileSync(staleLockFile, JSON.stringify({ pid: 888 }));
+  const futureNow = Date.now() + LOCK_STALE_MS + 5000;
+  calls = 0;
+  const r5b = await runHeal({
+    root: staleLockRoot,
+    now: () => futureNow,
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: unpatched }),
+    isClaudeRunning: () => false,
+    installFn: async (inst) => { calls++; writePatchedMarker(inst.asarPath); },
+  });
+  assert.equal(calls, 1);
+  assert.equal(r5b.exitCode, EXIT_OK);
+  assert.equal(fs.existsSync(staleLockFile), false, 'lock released after run');
+
+  // 6. locate returns null -> exit 1, installFn not called
+  calls = 0;
+  const r6 = await runHeal({
+    root: path.join(dir, 'r6'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => null,
+    installFn: async () => { calls++; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(r6.exitCode, EXIT_ERROR);
+
+  // 6b. error state -> exit 1, installFn not called
+  calls = 0;
+  const r6b = await runHeal({
+    root: path.join(dir, 'r6b'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: corrupt }),
+    installFn: async () => { calls++; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(r6b.exitCode, EXIT_ERROR);
+
+  // 7. installFn throws -> exit 1 and logged
+  buildFixtureAsar(unpatched, {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
+    'index.js': 'console.log(1);\n',
+  });
+  const logged = [];
+  const r7 = await runHeal({
+    root: path.join(dir, 'r7'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: unpatched }),
+    isClaudeRunning: () => false,
+    logger: (lvl, msg) => logged.push(`${lvl}:${msg}`),
+    installFn: async () => { throw new Error('disk full'); },
+  });
+  assert.equal(r7.exitCode, EXIT_ERROR);
+  assert.ok(logged.some(l => l.includes('disk full')));
+
+  // 8. dry-run -> prints planned action, calls installFn zero times
+  const out = [];
+  calls = 0;
+  const r8 = await runHeal({
+    root: path.join(dir, 'r8'),
+    dryRun: true,
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath: unpatched }),
+    isClaudeRunning: () => false,
+    stdout: line => out.push(line),
+    installFn: async () => { calls++; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(r8.exitCode, EXIT_OK);
+  assert.ok(out.some(l => l.includes('state: unpatched')));
+  assert.ok(out.some(l => l.includes('action: patch Claude Desktop')));
+});
+
+test('resolveClaudeInstall picks highest numeric Windows app-* semver and resolves macOS', () => {
+  assert.ok(compareSemver('1.10.0', '1.9.10') > 0);
+  assert.ok(compareSemver('1.9.10', '1.9.0') > 0);
+
+  const root = 'C:\\Users\\Test User\\AppData\\Local\\Programs\\Claude';
+  const existing = new Set([
+    root,
+    `${root}\\app-1.9.0\\resources\\app.asar`,
+    `${root}\\app-1.10.0\\resources\\app.asar`,
+    `${root}\\app-1.9.10\\resources\\app.asar`,
+  ]);
+  const fakeWinFs = {
+    existsSync: p => existing.has(p),
+    readdirSync: (dir) => (dir === root ? [
+      { name: 'app-1.9.0', isDirectory: () => true },
+      { name: 'app-1.10.0', isDirectory: () => true },
+      { name: 'app-1.9.10', isDirectory: () => true },
+      { name: 'app-2.0.0', isDirectory: () => true }, // no app.asar inside -> ignored
+    ] : []),
+  };
+  const winInstall = resolveClaudeInstall('win32', {
+    fs: fakeWinFs,
+    homedir: 'C:\\Users\\Test User',
+    env: { LOCALAPPDATA: 'C:\\Users\\Test User\\AppData\\Local', APPDATA: 'C:\\Users\\Test User\\AppData\\Roaming' },
+  });
+  assert.ok(winInstall);
+  assert.equal(winInstall.version, '1.10.0');
+  assert.equal(winInstall.asarPath, `${root}\\app-1.10.0\\resources\\app.asar`);
+
+  const macAsar = '/Applications/Claude.app/Contents/Resources/app.asar';
+  const macInstall = resolveClaudeInstall('darwin', {
+    fs: { existsSync: p => p === macAsar },
+    homedir: '/tmp/fake-home',
+  });
+  assert.ok(macInstall);
+  assert.equal(macInstall.appPath, '/Applications/Claude.app');
+  assert.equal(macInstall.asarPath, macAsar);
+});
+
+test('buildLaunchAgentPlist generates well-formed XML with required keys and escaping', () => {
+  const plist = buildLaunchAgentPlist({
+    label: 'com.claude-count-usage.heal',
+    programArguments: ['/usr/local/bin/node', '/tmp/My Folder/desktop-injector.js', '--heal'],
+    logPath: '/tmp/My Folder/heal&1.log',
+  });
+  assert.match(plist, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(plist, /<key>Label<\/key>\s*<string>com\.claude-count-usage\.heal<\/string>/);
+  assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
+  assert.match(plist, /<key>StartInterval<\/key>\s*<integer>1800<\/integer>/);
+  assert.match(plist, /<key>ThrottleInterval<\/key>\s*<integer>60<\/integer>/);
+  assert.match(plist, /<key>WatchPaths<\/key>\s*<array>\s*<string>\/Applications<\/string>\s*<\/array>/);
+  assert.match(plist, /<key>StandardOutPath<\/key>\s*<string>\/tmp\/My Folder\/heal&amp;1\.log<\/string>/);
+  assert.match(plist, /<key>StandardErrorPath<\/key>\s*<string>\/tmp\/My Folder\/heal&amp;1\.log<\/string>/);
+});
+
+test('buildSchtasksCommands quotes paths with spaces for logon and 30-minute tasks', () => {
+  const nodePath = 'C:\\Program Files\\nodejs\\node.exe';
+  const scriptPath = 'C:\\Users\\Test User\\AppData\\Local\\ClaudeCountUsage\\runtime\\desktop-injector.js';
+  const plan = buildSchtasksCommands({ taskName: 'ClaudeCountUsage-Heal', nodePath, scriptPath });
+  assert.equal(plan.createCommands.length, 2);
+  const [logonArgs, intervalArgs] = plan.createCommands;
+  assert.ok(logonArgs.includes('ONLOGON'));
+  assert.ok(intervalArgs.includes('MINUTE'));
+  assert.ok(intervalArgs.includes('30'));
+  const expectedTr = `"${nodePath}" "${scriptPath}" --heal`;
+  assert.equal(logonArgs[logonArgs.indexOf('/TR') + 1], expectedTr);
+  assert.equal(intervalArgs[intervalArgs.indexOf('/TR') + 1], expectedTr);
+  assert.notEqual(plan.taskNames[0], plan.taskNames[1]);
+});
+
+test('createHealLogger rotates heal.log at size limit', t => {
+  const dir = tempDir(t);
+  const logPath = path.join(dir, 'logs', 'heal.log');
+  const log = createHealLogger({ logPath, maxBytes: 120 });
+  for (let i = 0; i < 6; i++) {
+    log('info', `entry-${i}-${'x'.repeat(25)}`);
+  }
+  assert.equal(fs.existsSync(logPath), true);
+  assert.equal(fs.existsSync(`${logPath}.1`), true);
+  assert.ok(fs.statSync(logPath).size <= 120);
+  assert.ok(LOG_MAX_BYTES >= 200 * 1024);
+});
