@@ -1,5 +1,16 @@
 'use strict';
 
+// Pure severity classifier for v2 usage meters (fixed thresholds: 70% warning, 90% critical).
+// Legacy getSeverityColor() in content_utils.js remains untouched because it reads CONFIG and returns hex.
+function getSeverity(pct) {
+	if (pct == null || typeof pct === 'boolean') return 'normal';
+	const n = Number(pct);
+	if (!Number.isFinite(n)) return 'normal';
+	if (n >= 90) return 'critical';
+	if (n >= 70) return 'warning';
+	return 'normal';
+}
+
 // Static handoff markup only. Account data is assigned through DOM properties.
 const CounterView = (() => {
 	const refresh = `<button class="ib" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg></button>`;
@@ -731,6 +742,8 @@ class UsageChip {
 
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		getSeverity,
+		CounterView,
 		resolveHeaderSlot,
 		collectHeaderObstacles,
 		HEADER_BAR_FULL_WIDTH,
