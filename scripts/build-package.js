@@ -41,6 +41,17 @@ function copyEntry(name, destDir) {
   fs.cpSync(src, path.join(destDir, name), { recursive: true });
 }
 
+function buildInstallerEntries(rootDir, extensionDir, runtimeDir) {
+  const healDir = path.join(rootDir, 'heal');
+  const healEntries = fs.existsSync(healDir) ? walk(healDir, 'heal') : [];
+  return [
+    ...walk(extensionDir),
+    ...walk(runtimeDir),
+    ...healEntries,
+    { name: 'desktop-injector.js', file: path.join(rootDir, 'desktop-injector.js') },
+  ];
+}
+
 function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   const version = manifest.version;
@@ -69,8 +80,7 @@ function main() {
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(out)).digest('hex');
 
   const installerZip = path.join(dist, 'ccu-installer.zip');
-  const installerEntries = [...walk(extensionDir), ...walk(runtimeDir),
-    { name: 'desktop-injector.js', file: path.join(root, 'desktop-injector.js') }];
+  const installerEntries = buildInstallerEntries(root, extensionDir, runtimeDir);
   writeZip(installerEntries.map(entry => ({ ...entry, name: 'payload/' + entry.name })), installerZip);
   const installerHash = crypto.createHash('sha256').update(fs.readFileSync(installerZip)).digest('hex');
   for (const script of ['install.command', 'uninstall.command', 'install.bat', 'uninstall.bat']) {
@@ -88,9 +98,13 @@ function main() {
   console.log(`sha256:  ${sha256}`);
 }
 
-try {
-  main();
-} catch (error) {
-  console.error('build-package failed:', error.message);
-  process.exit(1);
+if (require.main === module) {
+  try {
+    main();
+  } catch (error) {
+    console.error('build-package failed:', error.message);
+    process.exit(1);
+  }
 }
+
+module.exports = { buildInstallerEntries };

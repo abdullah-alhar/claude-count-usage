@@ -720,3 +720,26 @@ test('Windows resolver prefers squirrel over portable, falls back to locateClaud
   assert.ok(logs4.some(l => l.includes('kind=msix')));
   assert.ok(logs4.some(l => l.includes('does not auto-update')));
 });
+
+test('buildInstallerEntries includes heal/check.js, heal/runner.js, and heal/scheduler.js', t => {
+  const { buildInstallerEntries } = require('../scripts/build-package.js');
+  const repoRoot = path.join(__dirname, '..');
+  const fakeStage = tempDir(t);
+  const extDir = path.join(fakeStage, 'extension');
+  const runtimeDir = path.join(fakeStage, 'runtime');
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  fs.writeFileSync(path.join(extDir, 'background.js'), '// stub\n');
+  fs.writeFileSync(path.join(runtimeDir, 'wrapper-runtime.js'), '// stub\n');
+
+  const entries = buildInstallerEntries(repoRoot, extDir, runtimeDir);
+  const names = new Set(entries.map(e => e.name));
+  assert.ok(names.has('desktop-injector.js'));
+  assert.ok(names.has('heal/check.js'));
+  assert.ok(names.has('heal/runner.js'));
+  assert.ok(names.has('heal/scheduler.js'));
+  for (const name of ['heal/check.js', 'heal/runner.js', 'heal/scheduler.js']) {
+    const entry = entries.find(e => e.name === name);
+    assert.ok(fs.existsSync(entry.file), `${name} points to an existing file`);
+  }
+});
