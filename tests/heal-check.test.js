@@ -558,6 +558,62 @@ test('isClaudeRunning fails closed on win32 in healMode and logs reason without 
   assert.match(healLog, /tasklist exited with status 1/);
 });
 
+test('isClaudeRunning fails closed on darwin in healMode and logs reason without paths', () => {
+  const logs = [];
+  const logger = (level, msg) => logs.push({ level, msg });
+
+  // pgrep throws -> true
+  assert.equal(injector.isClaudeRunning({
+    platform: 'darwin',
+    healMode: true,
+    logger,
+    run: () => { throw new Error('ENOENT /usr/bin/pgrep'); },
+  }), true);
+
+  // pgrep exit > 1 -> true
+  assert.equal(injector.isClaudeRunning({
+    platform: 'darwin',
+    healMode: true,
+    logger,
+    run: () => ({ status: 2 }),
+  }), true);
+
+  // pgrep exit 1 (no match) -> false (no warn logged)
+  const logsBeforeOk = logs.length;
+  assert.equal(injector.isClaudeRunning({
+    platform: 'darwin',
+    healMode: true,
+    logger,
+    run: () => ({ status: 1 }),
+  }), false);
+  assert.equal(logs.length, logsBeforeOk);
+
+  // pgrep exit 0 (running) -> true (no warn logged)
+  assert.equal(injector.isClaudeRunning({
+    platform: 'darwin',
+    healMode: true,
+    logger,
+    run: () => ({ status: 0 }),
+  }), true);
+  assert.equal(logs.length, logsBeforeOk);
+
+  // Logged reasons contain no paths or thrown error text.
+  assert.equal(logs.length, 2);
+  for (const entry of logs) {
+    assert.ok(!entry.msg.includes('/'), `log leaked slash: ${entry.msg}`);
+    assert.ok(!entry.msg.includes('ENOENT'), `log leaked error: ${entry.msg}`);
+  }
+
+  // Non-heal behavior unchanged: status === 0 -> true, status 1/2 -> false, throw propagates.
+  assert.equal(injector.isClaudeRunning({ platform: 'darwin', run: () => ({ status: 0 }) }), true);
+  assert.equal(injector.isClaudeRunning({ platform: 'darwin', run: () => ({ status: 1 }) }), false);
+  assert.equal(injector.isClaudeRunning({ platform: 'darwin', run: () => ({ status: 2 }) }), false);
+  assert.throws(() => injector.isClaudeRunning({
+    platform: 'darwin',
+    run: () => { throw new Error('pgrep boom'); },
+  }), /pgrep boom/);
+});
+
 test('healMode never kills Claude and aborts with exit 75 if Claude starts before swap', async t => {
   const dir = tempDir(t);
   const fakeHome = path.join(dir, 'home');

@@ -687,13 +687,32 @@ class ClaudeRunningError extends Error {
 }
 
 function isClaudeRunning({ platform = os.platform(), run = spawnSync, healMode = false, logger = null } = {}) {
+  const logReason = (reason) => {
+    if (healMode && typeof logger === 'function') logger('warn', reason);
+  };
   if (platform === 'darwin') {
-    return run('pgrep', ['-x', 'Claude'], { stdio: 'ignore' }).status === 0;
+    try {
+      const result = run('pgrep', ['-x', 'Claude'], { stdio: 'ignore' });
+      if (healMode) {
+        if (!result || result.error) {
+          logReason('pgrep failed to execute; treating Claude as running');
+          return true;
+        }
+        if (result.status === 0) return true;
+        if (result.status === 1) return false;
+        logReason(`pgrep exited with status ${result.status}; treating Claude as running`);
+        return true;
+      }
+      return result.status === 0;
+    } catch (err) {
+      if (healMode) {
+        logReason('pgrep threw an error; treating Claude as running');
+        return true;
+      }
+      throw err;
+    }
   }
   if (platform === 'win32') {
-    const logReason = (reason) => {
-      if (healMode && typeof logger === 'function') logger('warn', reason);
-    };
     try {
       const result = run('tasklist', ['/FI', 'IMAGENAME eq Claude.exe', '/FO', 'CSV', '/NH'], {
         encoding: 'utf8',
