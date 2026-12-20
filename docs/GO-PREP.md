@@ -4,21 +4,31 @@ The Node installer remains the release implementation. Start replacing it only a
 
 ## Run the comparison
 
-From the repository root with Go and Node already installed, run the test file directly. No Go module, network access or third-party packages are required.
+From the repository root with Go 1.21 or later and Node already installed, run all test files together. No Go module, network access or third-party packages are required.
 
 ```sh
-HOME="$(mktemp -d)" TMPDIR="$(mktemp -d)" GOTOOLCHAIN=local GOPROXY=off go test -v tests/go-parity/asar_test.go
+HOME="$(mktemp -d)" TMPDIR="$(mktemp -d)" GOTOOLCHAIN=local GOPROXY=off go test -count=1 -v tests/go-parity/*_test.go
 ```
 
-Expect 11 passing subtests. Go sends synthetic bytes to a Node helper through stdin. Node creates an ASAR in a temporary directory, calls the bounded reader, and for accepted fixtures calls the existing installer header and hash functions. The helper removes its temporary directory. It accepts no application path.
+Expect 38 passing subtests across five groups. The old single-file command runs only the original 11 header cases. Go starts a Node reference process with a temporary home and scratch directory. It accepts no application path.
 
-For valid inputs compare the exact raw JSON bytes, the data offset and the SHA-256 over those raw bytes. Preserve UTF-8, key order, whitespace and all four padding lengths. Never compute the integrity hash over parsed and reserialized JSON. For invalid inputs, both readers must reject each fixture. This finite set does not prove equivalent handling of all malformed inputs.
+| Group | Cases | Comparison |
+| --- | ---: | --- |
+| Header reader | 11 | Exact UTF-8 JSON bytes, padding, data offsets, SHA-256 and malformed headers |
+| Patch marker | 12 | Missing, current, stale and legacy markers, malformed data, packed bounds and the 64 KiB limit |
+| Synthetic repack | 4 | Entire archive, header digest, nested and unpacked entries, unchanged second Node pass |
+| Integrity table | 9 | Empty tables, entry order, JavaScript UTF-16 key sorting and hash overrides |
+| Header hash scope | 2 | Body changes leave the header hash unchanged. JSON whitespace changes it. |
+
+The repack case invokes Node's existing patchAsar only on a fixed synthetic archive inside the test directory. Its backup and extension also live there. It injects a process check and freezes the marker timestamp. Go assembles the expected archive for this fixture, including updated offsets and per-file integrity records. It reuses the generated JavaScript bootstrap bytes as input. This checks the archive layout without claiming an independent implementation of bootstrap generation or general-purpose repacking.
+
+Keep the original header bytes when computing integrity. Never hash reserialized JSON. These fixtures do not establish parity for every malformed archive or a live application.
 
 ## Port sequence
 
 | Order | Package | Evidence needed before switching |
 | --- | --- | --- |
-| 1 | `internal/asar` and `internal/integrity` | Replace the test adapter, retain the Node reference and expand fixtures to file offsets, nested entries, unpacked entries, markers and full repacked bytes. Freeze timestamps and other nondeterministic inputs. |
+| 1 | `internal/asar` and `internal/integrity` | Replace the test adapter, retain the Node reference and extend the fixed repack case to arbitrary input layouts, existing wrappers and multi-chunk files. Keep timestamps deterministic. |
 | 2 | `internal/locate` | Compare application selection against Node for system and user installations, missing files and multiple versions. |
 | 3 | `internal/patch` | Compare staged ASAR, bootstrap, marker, Info.plist integrity and embedded digest bytes on temporary copies. |
 | 4 | `internal/platform` | Verify native signature, bundle swap, backup and rollback behavior independently of nondeterministic signing metadata. |
