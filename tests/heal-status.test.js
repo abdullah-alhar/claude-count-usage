@@ -61,15 +61,16 @@ function createFakeExec(exitCode = 0) {
 }
 
 function seedHealRuntime(root, patchVersion = PATCH_VERSION) {
-  const healDir = path.join(root, 'runtime', 'heal');
+  const healDir = path.join(root, 'heal-agent', 'heal');
   fs.mkdirSync(healDir, { recursive: true });
   fs.writeFileSync(path.join(healDir, 'check.js'), `const PATCH_VERSION = '${patchVersion}';\n`);
   fs.writeFileSync(path.join(healDir, 'runner.js'), '// runner\n');
   fs.writeFileSync(path.join(healDir, 'scheduler.js'), '// scheduler\n');
   fs.writeFileSync(path.join(healDir, 'status.js'), '// status');
   for (const name of ['desktop-injector.js', 'wrapper-runtime.js', 'ccu-update.js']) {
-    fs.writeFileSync(path.join(root, 'runtime', name), '// fixture');
+    fs.writeFileSync(path.join(root, 'heal-agent', name), '// fixture');
   }
+  fs.writeFileSync(path.join(root, 'heal-agent', 'VERSION'), patchVersion);
   return healDir;
 }
 
@@ -124,7 +125,7 @@ test('collectHealStatus reports registered and healthy LaunchAgent with log tail
 
   const nodeBin = path.join(dir, 'node');
   fs.writeFileSync(nodeBin, '#!/bin/sh\n', { mode: 0o755 });
-  const scriptPath = path.join(root, 'runtime', 'desktop-injector.js');
+  const scriptPath = path.join(root, 'heal-agent', 'desktop-injector.js');
   const logPath = path.join(root, 'logs', 'heal.log');
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const logLines = Array.from({ length: 25 }, (_, i) => `2026-12-20T00:00:${String(i).padStart(2, '0')}Z [info] line ${i}`);
@@ -198,7 +199,7 @@ test('collectHealStatus flags missing node path, stale lock, and outdated PATCH_
   fs.mkdirSync(path.dirname(plistPath), { recursive: true });
   fs.writeFileSync(plistPath, buildLaunchAgentPlist({
     label: LAUNCH_AGENT_LABEL,
-    programArguments: [missingNode, path.join(root, 'runtime', 'desktop-injector.js'), '--heal'],
+    programArguments: [missingNode, path.join(root, 'heal-agent', 'desktop-injector.js'), '--heal'],
     logPath: path.join(root, 'logs', 'heal.log'),
   }));
 

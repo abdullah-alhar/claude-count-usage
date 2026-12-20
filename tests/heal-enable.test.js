@@ -13,7 +13,7 @@ const sourceDir = path.dirname(__dirname);
 const homedir = path.resolve('fixture-home');
 const root = path.join(homedir, 'ccu');
 const plist = launchAgentPath(homedir);
-const script = path.join(root, 'runtime', 'desktop-injector.js');
+const script = path.join(root, 'heal-agent', 'desktop-injector.js');
 const plan = buildHealRegistrationPlan({ platform: 'darwin', sourceDir, root, homedir });
 
 test('every copied module has its complete relative require graph in the copy plan', () => {
@@ -44,6 +44,15 @@ function fixture(t, registered = false) {
     mkdtempSync(prefix) { writes.push(prefix); return prefix + 'fixture'; },
     rmdirSync: dir => writes.push(dir),
     writeFileSync(file, data) { writes.push(file); files.set(file, data); },
+    readFileSync(file) { return Buffer.from(files.get(file) || file); },
+    renameSync(from, to) {
+      writes.push(to);
+      for (const [file, value] of [...files]) {
+        if (!file.startsWith(from + path.sep)) continue;
+        files.set(to + file.slice(from.length), value);
+        files.delete(file);
+      }
+    },
     rmSync(file) { writes.push(file); files.delete(file); },
   };
   const options = {

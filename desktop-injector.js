@@ -1127,7 +1127,7 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}, optio
   }
 
   // Seed copy next to asar: used as a fallback if the user-folder copy is ever missing.
-  installExtensionFolder(path.join(resourcesDir, 'injected-extension'), extensionDir);
+  installExtensionFolder(path.join(resourcesDir, 'injected-extension'), extensionDir, options.healMode);
 
   return { asarPath, backupAsar, alreadyPatched: false };
 }
@@ -1223,11 +1223,11 @@ function copyExtensionDirRecursive(srcDir, destDir) {
   }
 }
 
-function installExtensionFolder(destExtDir, extensionDir) {
+function installExtensionFolder(destExtDir, extensionDir, preserveSource = false) {
   console.log('Installing extension to:', destExtDir);
 
   // Clean junk like Thumbs.db from source folder if present
-  cleanOsJunk(extensionDir);
+  if (!preserveSource) cleanOsJunk(extensionDir);
 
   // Remove previous injected-extension if present
   if (fs.existsSync(destExtDir)) {
@@ -1272,10 +1272,28 @@ function readExtensionVersion(extensionDir) {
   return null;
 }
 
+// Read only the two runtime helpers in heal mode. Payload installation never opens the agent.
+function readHealRuntimeHelpers(sourceDir) {
+  return RUNTIME_FILES.map(name => ({ name, bytes: fs.readFileSync(path.join(sourceDir, name)) }));
+}
+
 function installUserRuntime(extensionDir, options = {}) {
   const root = options.root || updater.ccuRoot();
   const destExtension = updater.extensionDir(root);
   const destRuntime = updater.runtimeDir(root);
+  const samePayload = fs.existsSync(destExtension) &&
+    fs.realpathSync(extensionDir) === fs.realpathSync(destExtension);
+
+  // A repair already has the live extension. Never stage or swap it onto itself.
+  if (samePayload) {
+    if (options.healHelpers) {
+      fs.mkdirSync(destRuntime, { recursive: true });
+      for (const { name, bytes } of options.healHelpers) {
+        fs.writeFileSync(path.join(destRuntime, name), bytes);
+      }
+    }
+    return { root, extensionDir: destExtension, runtimeDir: destRuntime, version: readExtensionVersion(destExtension) };
+  }
 
   for (const file of RUNTIME_FILES) {
     if (!fs.existsSync(path.join(extensionDir, file))) {
@@ -2278,7 +2296,7 @@ async function installMacDesktop(extensionDir, options = {}) {
       }
     }
     try {
-      installUserRuntime(extensionDir, options.runtimeDir ? { root: options.runtimeDir } : {});
+      installUserRuntime(extensionDir, { root: options.runtimeDir, healHelpers: healMode ? readHealRuntimeHelpers(__dirname) : null });
     } catch (error) {
       if (!alreadyPatched) {
         fs.renameSync(appPath, candidate);
@@ -2352,10 +2370,49 @@ async function installMacDesktop(extensionDir, options = {}) {
   }
 }
 
-function installHealAgentFiles(plan, fsImpl) {
-  for (const { from, to } of plan.filesToCopy) {
-    fsImpl.mkdirSync(path.dirname(to), { recursive: true });
-    fsImpl.copyFileSync(from, to);
+function installHealAgentFiles(plan, fsImpl, verify) {
+  const agent = path.dirname(plan.scriptPath);
+  const previous = agent + '.prev';
+  fsImpl.mkdirSync(path.dirname(agent), { recursive: true });
+  const staging = fsImpl.mkdtempSync(agent + '.tmp-');
+  try {
+    const version = path.join(staging, 'VERSION');
+    fsImpl.writeFileSync(version, PATCH_VERSION);
+    for (const { from, to } of plan.filesToCopy) {
+      const staged = path.join(staging, path.relative(agent, to));
+      fsImpl.mkdirSync(path.dirname(staged), { recursive: true });
+      fsImpl.copyFileSync(from, staged);
+    }
+    for (const { from, to } of plan.filesToCopy) {
+      const staged = path.join(staging, path.relative(agent, to));
+      if (!fsImpl.readFileSync(from).equals(fsImpl.readFileSync(staged))) {
+        throw new Error(`Heal agent byte verification failed: ${from}`);
+      }
+    }
+    if (!Buffer.from(PATCH_VERSION).equals(fsImpl.readFileSync(version))) {
+      throw new Error('Heal agent byte verification failed: VERSION');
+    }
+
+    // Recover an interrupted swap before starting a new one.
+    if (fsImpl.existsSync(previous)) {
+      if (fsImpl.existsSync(agent)) throw new Error(`Unresolved previous heal agent: ${previous}`);
+      fsImpl.renameSync(previous, agent);
+    }
+    const hadAgent = fsImpl.existsSync(agent);
+    if (hadAgent) fsImpl.renameSync(agent, previous);
+    let promoted = false;
+    try {
+      fsImpl.renameSync(staging, agent);
+      promoted = true;
+      verify();
+    } catch (err) {
+      if (promoted) fsImpl.renameSync(agent, staging);
+      if (hadAgent) fsImpl.renameSync(previous, agent);
+      throw err;
+    }
+    if (hadAgent) fsImpl.rmSync(previous, { recursive: true, force: true });
+  } finally {
+    fsImpl.rmSync(staging, { recursive: true, force: true });
   }
 }
 
@@ -2385,10 +2442,21 @@ function manageHealAgent(command, options = {}) {
   if (platform !== 'darwin') throw new Error(`${command} requires macOS LaunchAgents.`);
   if (command === '--disable-heal') {
     const plistPath = launchAgentPath(homedir);
-    if (!fsImpl.existsSync(plistPath)) return stdout('No heal LaunchAgent registered.');
-    if (printOnly) return stdout(`Would run launchctl unload "${plistPath}" then delete only that plist.`);
-    unregisterHealScheduler({ platform, homedir, fsImpl, execFileSyncImpl });
-    return stdout(`Removed heal LaunchAgent: ${plistPath}`);
+    const agent = path.join(options.root || updater.ccuRoot(), 'heal-agent');
+    if (!fsImpl.existsSync(plistPath)) {
+      stdout('No heal LaunchAgent registered.');
+    } else if (printOnly) {
+      stdout(`Would run launchctl unload "${plistPath}" then delete that plist.`);
+    } else {
+      unregisterHealScheduler({ platform, homedir, fsImpl, execFileSyncImpl });
+      stdout(`Removed heal LaunchAgent: ${plistPath}`);
+    }
+    if (options.purge) {
+      if (printOnly) return stdout(`Would remove ${agent}`);
+      fsImpl.rmSync(agent, { recursive: true, force: true });
+      stdout(`Removed heal agent: ${agent}`);
+    }
+    return;
   }
 
   if (!path.isAbsolute(nodePath)) throw new Error('Node path must be absolute.');
@@ -2431,12 +2499,11 @@ function enableHealScheduler(sourceDir, options = {}) {
     return { platform, registered: false, printOnly: true, plan };
   }
 
-  installHealAgentFiles(plan, fsImpl);
   const { scriptPath, logPath } = plan;
-  if (options.selfCheck) {
-    checkHealCopy(plan, fsImpl, execFileSyncImpl || execFileSync);
-    fsImpl.mkdirSync(path.dirname(logPath), { recursive: true });
-  }
+  installHealAgentFiles(plan, fsImpl, () => {
+    if (options.selfCheck) checkHealCopy(plan, fsImpl, execFileSyncImpl || execFileSync);
+  });
+  fsImpl.mkdirSync(path.dirname(logPath), { recursive: true });
 
   const result = registerHealScheduler({
     platform,
@@ -2510,7 +2577,7 @@ async function cmdInstall(extensionDir, options = {}) {
 
   console.log(`Patching ${install.asarPath} ...`);
   const patchResult = await patchAsar(install.asarPath, extensionDir, () => {}, options);
-  installUserRuntime(extensionDir);
+  installUserRuntime(extensionDir, { healHelpers: healMode ? readHealRuntimeHelpers(__dirname) : null });
   clearServiceWorkerCache();
 
 
@@ -2773,7 +2840,7 @@ if (require.main === module) {
 
   (async () => {
     if (cmd === '--enable-heal-only' || cmd === '--disable-heal') {
-      return manageHealAgent(cmd, { printOnly });
+      return manageHealAgent(cmd, { printOnly, purge: allArgs.includes('--purge') });
     }
     if (cmd === '--heal-status') {
       const status = collectHealStatus({
@@ -2813,7 +2880,8 @@ if (require.main === module) {
       }
       const root = (overrides.enabled && overrides.runtimeDir) ? overrides.runtimeDir : updater.ccuRoot();
       const storedExt = updater.extensionDir(root);
-      const healExtDir = fs.existsSync(storedExt) ? storedExt : __dirname;
+      const fromAgent = path.basename(__dirname) === 'heal-agent';
+      const healExtDir = fromAgent || fs.existsSync(storedExt) ? storedExt : __dirname;
       const dryRun = allArgs.includes('--dry-run');
       const healLogger = dryRun ? null : createHealLogger({ logPath: path.join(root, 'logs', 'heal.log') });
       const healIsClaudeRunning = (opts = {}) => {
@@ -2834,6 +2902,9 @@ if (require.main === module) {
         logger: healLogger,
         isClaudeRunning: healIsClaudeRunning,
         installFn: async () => {
+          if (fromAgent && !fs.existsSync(path.join(storedExt, 'manifest.json'))) {
+            throw new Error(`Missing installed payload at ${storedExt}`);
+          }
           const prevSkip = process.env.CCU_SKIP_VERSION_CHECK;
           process.env.CCU_SKIP_VERSION_CHECK = '1';
           try {
@@ -2904,7 +2975,7 @@ if (require.main === module) {
   node desktop-injector.js --heal  [--dry-run] [--asar <path>] [--app-path <path>] [--i-know-this-is-real]
   node desktop-injector.js --heal-status
   node desktop-injector.js --enable-heal-only [--print-only]
-  node desktop-injector.js --disable-heal [--print-only]
+  node desktop-injector.js --disable-heal [--purge] [--print-only]
   node desktop-injector.js unpatch
   node desktop-injector.js update  <package.zip> [--sha256 <hash>] [--version <version>]
   node desktop-injector.js check
@@ -2939,6 +3010,7 @@ module.exports = {
   cmdDelete,
   cmdUpdate,
   installUserRuntime,
+  readHealRuntimeHelpers,
   patchElectronIntegrityDigest,
   patchElectronIntegrityDigestUnchecked,
   applyEmbeddedIntegrityFingerprint,
