@@ -256,6 +256,7 @@ function collectHealStatus({
     claudeRunning,
     launchAgent,
     agentDir: runtimeRoot,
+    agentDirExists: fsImpl.existsSync(runtimeRoot),
     version,
     versionMatches: version === String(expectedPatchVersion),
     missingRuntimeFiles,
@@ -308,17 +309,21 @@ function formatHealStatus(status) {
   const agent = status.launchAgent;
   const script = agent?.plistExists ? (agent.scriptExists ? 'yes' : 'no') : 'n/a';
   lines.push(`Heal agent directory: ${status.agentDir}`);
-  lines.push(`${status.versionMatches ? '' : 'ERROR: '}VERSION: ${status.version || '(missing)'} (expected ${status.healFiles.expectedPatchVersion})`);
-  const error = missing.length || script === 'no' ? 'ERROR: ' : '';
-  if (agent?.plistExists && agent.scriptExists && !agent.scriptInside) {
-    lines.push(`ERROR: Plist script outside heal-agent: ${agent.programArguments[1]}`);
+  if (agent && !agent.plistExists && !agent.loaded && !status.agentDirExists) {
+    lines.push('Self-heal is not enabled.');
+  } else {
+    lines.push(`${status.versionMatches ? '' : 'ERROR: '}VERSION: ${status.version || '(missing)'} (expected ${status.healFiles.expectedPatchVersion})`);
+    const error = missing.length || script === 'no' ? 'ERROR: ' : '';
+    if (agent?.plistExists && agent.scriptExists && !agent.scriptInside) {
+      lines.push(`ERROR: Plist script outside heal-agent: ${agent.programArguments[1]}`);
+    }
+    lines.push(`${error}Runtime files complete: ${missing.length ? 'no (missing: ' + missing.join(', ') + ')' : 'yes'} | Plist script exists: ${script}`);
+    lines.push(`Heal files (${status.healFiles.dir}):`);
+    for (const name of HEAL_MODULE_FILES) {
+      lines.push(`  ${name}: ${status.healFiles.files[name] ? 'present' : 'missing'}`);
+    }
+    lines.push(`  PATCH_VERSION: installed=${status.healFiles.installedPatchVersion || '(missing)'}, expected=${status.healFiles.expectedPatchVersion}, match=${status.healFiles.patchVersionMatches ? 'yes' : 'no'}`);
   }
-  lines.push(`${error}Runtime files complete: ${missing.length ? 'no (missing: ' + missing.join(', ') + ')' : 'yes'} | Plist script exists: ${script}`);
-  lines.push(`Heal files (${status.healFiles.dir}):`);
-  for (const name of HEAL_MODULE_FILES) {
-    lines.push(`  ${name}: ${status.healFiles.files[name] ? 'present' : 'missing'}`);
-  }
-  lines.push(`  PATCH_VERSION: installed=${status.healFiles.installedPatchVersion || '(missing)'}, expected=${status.healFiles.expectedPatchVersion}, match=${status.healFiles.patchVersionMatches ? 'yes' : 'no'}`);
 
   lines.push('');
   if (status.lock.present) {

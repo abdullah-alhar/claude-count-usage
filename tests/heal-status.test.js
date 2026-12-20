@@ -111,10 +111,29 @@ test('collectHealStatus reports nothing registered when plist, runtime, lock, an
 
   const text = formatHealStatus(status);
   assert.match(text, /not registered/);
+  assert.match(text, /Self-heal is not enabled\./);
+  assert.doesNotMatch(text, /ERROR:|VERSION:|Runtime files complete:/);
   assert.match(text, /Hint: .*--enable-heal-only.*--disable-heal/);
   assert.doesNotMatch(text, /appear twice/);
   assert.match(text, /Loaded in launchctl: no/);
   assert.match(text, /Claude running: no/);
+});
+
+test('missing agent files remain errors for a loaded job, an existing plist or a partial install', t => {
+  const homedir = tempDir(t);
+  const root = path.join(homedir, 'ccu');
+  const read = loaded => formatHealStatus(collectHealStatus({
+    platform: 'darwin', homedir, root, uid: 501, locate: () => null,
+    isClaudeRunning: () => false, execImpl: createFakeExec(loaded ? 0 : 1),
+  }));
+  assert.match(read(true), /ERROR: Runtime files complete: no/);
+  const plist = launchAgentPath(homedir);
+  fs.mkdirSync(path.dirname(plist), { recursive: true });
+  fs.writeFileSync(plist, buildLaunchAgentPlist({ programArguments: [process.execPath, '/missing.js', '--heal'] }));
+  assert.match(read(false), /ERROR: .*Plist script exists: no/);
+  fs.unlinkSync(plist);
+  fs.mkdirSync(path.join(root, 'heal-agent'), { recursive: true });
+  assert.match(read(false), /ERROR: VERSION:/);
 });
 
 test('collectHealStatus reports registered and healthy LaunchAgent with log tail and exit code', t => {
