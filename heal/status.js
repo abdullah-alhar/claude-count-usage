@@ -137,9 +137,11 @@ function collectHealStatus({
     : { state: 'missing', details: 'Claude Desktop installation not found' };
   const claudeRunning = Boolean(isClaudeRunning({ healMode: true }));
 
-  const runtimeRoot = path.join(root, 'runtime');
+  const runtimeRoot = path.join(root, 'heal-agent');
   const healDir = path.join(runtimeRoot, 'heal');
-  const missingRuntimeFiles = RUNTIME_FILES.filter(name => !isFile(path.join(runtimeRoot, name), fsImpl));
+  let version = null;
+  try { version = fsImpl.readFileSync(path.join(runtimeRoot, 'VERSION'), 'utf8').trim(); } catch {}
+  const missingRuntimeFiles = [...RUNTIME_FILES, 'VERSION'].filter(name => !isFile(path.join(runtimeRoot, name), fsImpl));
   const healFiles = {};
   let installedPatchVersion = null;
   for (const name of HEAL_MODULE_FILES) {
@@ -211,7 +213,17 @@ function collectHealStatus({
       }
     }
 
+    const scriptPath = parsed?.programArguments[1];
+    let scriptInside = false;
+    if (scriptPath && path.isAbsolute(scriptPath)) {
+      try {
+        const rel = path.relative(fsImpl.realpathSync(runtimeRoot), fsImpl.realpathSync(scriptPath));
+        scriptInside = scriptPath.startsWith(runtimeRoot + path.sep) &&
+          !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+      } catch {}
+    }
     launchAgent = {
+      scriptInside,
       label,
       plistPath,
       plistExists,
@@ -229,7 +241,7 @@ function collectHealStatus({
 
   const logDupRisk = Boolean(
     launchAgent &&
-    launchAgent.plistExists && launchAgent.scriptExists && !missingRuntimeFiles.length &&
+    launchAgent.plistExists && launchAgent.scriptExists &&
     // Only static verification failures go to both notifyLogger and console.error.
     launchAgent.standardErrorPath === logPath &&
     launchAgent.programArguments.includes('--heal') &&
@@ -243,6 +255,9 @@ function collectHealStatus({
     patchDetails: patch.details,
     claudeRunning,
     launchAgent,
+    agentDir: runtimeRoot,
+    version,
+    versionMatches: version === String(expectedPatchVersion),
     missingRuntimeFiles,
     healFiles: {
       dir: healDir,
@@ -292,7 +307,12 @@ function formatHealStatus(status) {
   const missing = status.missingRuntimeFiles;
   const agent = status.launchAgent;
   const script = agent?.plistExists ? (agent.scriptExists ? 'yes' : 'no') : 'n/a';
+  lines.push(`Heal agent directory: ${status.agentDir}`);
+  lines.push(`${status.versionMatches ? '' : 'ERROR: '}VERSION: ${status.version || '(missing)'} (expected ${status.healFiles.expectedPatchVersion})`);
   const error = missing.length || script === 'no' ? 'ERROR: ' : '';
+  if (agent?.plistExists && agent.scriptExists && !agent.scriptInside) {
+    lines.push(`ERROR: Plist script outside heal-agent: ${agent.programArguments[1]}`);
+  }
   lines.push(`${error}Runtime files complete: ${missing.length ? 'no (missing: ' + missing.join(', ') + ')' : 'yes'} | Plist script exists: ${script}`);
   lines.push(`Heal files (${status.healFiles.dir}):`);
   for (const name of HEAL_MODULE_FILES) {
@@ -324,7 +344,7 @@ function formatHealStatus(status) {
   if (status.platform === 'darwin' && status.launchAgent) {
     lines.push('');
     lines.push(status.launchAgent.plistExists
-      ? 'Hint: disable with `node desktop-injector.js --disable-heal [--print-only]` (re-register: `--enable-heal-only`).'
+      ? 'Hint: disable with `node desktop-injector.js --disable-heal [--purge] [--print-only]` (re-register: `--enable-heal-only`).'
       : 'Hint: enable with `node desktop-injector.js --enable-heal-only [--print-only]` (disable: `--disable-heal`).');
   }
 
@@ -342,7 +362,7 @@ function validateLaunchAgentPaths({ nodePath, scriptPath, runtimeRoot }) {
   if (runtimeRoot && scriptPath && path.isAbsolute(scriptPath)) {
     const rel = path.relative(path.resolve(runtimeRoot), path.resolve(scriptPath));
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-      errors.push(`Heal script path must live inside ClaudeCountUsage runtime (${runtimeRoot}): ${scriptPath}`);
+      errors.push(`Heal script path must live inside ClaudeCountUsage heal-agent (${runtimeRoot}): ${scriptPath}`);
     }
   }
   return { ok: errors.length === 0, errors };
@@ -357,9 +377,9 @@ function buildHealRegistrationPlan({
   label = LAUNCH_AGENT_LABEL,
   taskName = WIN_TASK_NAME,
 } = {}) {
-  const destRuntime = path.join(root, 'runtime');
+  const destRuntime = path.join(root, 'heal-agent');
   const scriptPath = path.join(destRuntime, 'desktop-injector.js');
-  const logPath = path.join(root, 'logs', 'heal.log');
+  const logPath = path.join(root, 'logs', 'heal-launchd.log');
   const filesToCopy = RUNTIME_FILES.map(name => ({
     from: path.join(sourceDir, name), to: path.join(destRuntime, name),
   }));
@@ -409,6 +429,7 @@ function formatHealRegistrationPreview(plan) {
   }
 
   lines.push('');
+  lines.push(`Generate ${path.join(path.dirname(plan.scriptPath), 'VERSION')} = ${PATCH_VERSION}`);
   lines.push('Commands that would be run:');
   if (plan.commands.length) {
     for (const cmd of plan.commands) lines.push(`  ${cmd.join(' ')}`);

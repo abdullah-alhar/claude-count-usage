@@ -112,7 +112,7 @@ function registerHealScheduler({
     const plist = buildLaunchAgentPlist({
       label,
       programArguments: [nodePath, scriptPath, '--heal'],
-      logPath: logPath || path.join(homedir, 'Library', 'Application Support', 'ClaudeCountUsage', 'logs', 'heal.log'),
+      logPath: logPath || path.join(homedir, 'Library', 'Application Support', 'ClaudeCountUsage', 'logs', 'heal-launchd.log'),
     });
     fsImpl.writeFileSync(plistPath, plist, 'utf8');
     try { execFileSyncImpl('launchctl', ['unload', plistPath], { stdio: 'ignore' }); } catch {}
