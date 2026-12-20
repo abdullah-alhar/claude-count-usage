@@ -2516,7 +2516,7 @@ if (require.main === module) {
         dryRun: allArgs.includes('--dry-run'),
         expectedPatchVersion: PATCH_VERSION,
         platform: os.platform(),
-        locate: () => resolveClaudeInstall(os.platform(), { fs }) || locateClaude(),
+        fallbackLocate: locateClaude,
         isClaudeRunning,
         installFn: async () => {
           const prevSkip = process.env.CCU_SKIP_VERSION_CHECK;

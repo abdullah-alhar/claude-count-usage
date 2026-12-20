@@ -270,18 +270,23 @@ function resolveClaudeInstall(platform = os.platform(), deps = {}) {
       { dir: p.join(localAppData, 'Claude') },
     ];
 
+    let firstFallback = null;
     for (const candidate of searchRoots) {
       const dir = typeof candidate === 'string' ? candidate : candidate.dir;
       const found = findNewestWindowsAsarInDir(dir, fsImpl, p);
-      if (found) {
-        return {
-          ...found,
-          platform: 'win32',
-          ...(candidate.portable ? { portable: true } : {}),
-        };
+      if (!found) continue;
+      const result = {
+        ...found,
+        platform: 'win32',
+        ...(candidate.portable ? { portable: true } : {}),
+      };
+      // Prefer Squirrel app-<semver> installs over portable/unversioned copies.
+      if (found.version && !candidate.portable) {
+        return result;
       }
+      if (!firstFallback) firstFallback = result;
     }
-    return null;
+    return firstFallback;
   }
 
   return null;

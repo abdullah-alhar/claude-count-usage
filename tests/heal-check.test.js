@@ -612,3 +612,111 @@ test('finalizeMacHealInstall verifies statically, rolls back on each failure, an
     }
   }
 });
+
+test('Windows resolver prefers squirrel over portable, falls back to locateClaude, and logs kind', async t => {
+  const dir = tempDir(t);
+  const squirrelAsar = buildFixtureAsar(path.join(dir, 'squirrel', 'app-1.12.0', 'resources', 'app.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.12.0', main: 'index.js' }),
+    'index.js': 'console.log("orig");\n',
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ patchVersion: PATCH_VERSION, payloadVersion: '2.0.1', claudeVersion: '1.12.0' })),
+  });
+  const portableAsar = buildFixtureAsar(path.join(dir, 'portable', 'resources', 'app.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.11.0', main: 'index.js' }),
+    'index.js': 'console.log("orig");\n',
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ patchVersion: PATCH_VERSION, payloadVersion: '2.0.1', claudeVersion: '1.11.0' })),
+  });
+
+  // 0. resolveClaudeInstall itself prefers squirrel over portable when both exist.
+  const winHome = 'C:\\Users\\Test User';
+  const portableRoot = `${winHome}\\AppData\\Local\\ClaudeDesktopInjector\\Claude`;
+  const programsRoot = `${winHome}\\AppData\\Local\\Programs\\Claude`;
+  const existing = new Set([
+    portableRoot,
+    `${portableRoot}\\resources\\app.asar`,
+    programsRoot,
+    `${programsRoot}\\app-1.12.0\\resources\\app.asar`,
+  ]);
+  const bothResolved = resolveClaudeInstall('win32', {
+    fs: {
+      existsSync: p => existing.has(p),
+      readdirSync: d => (d === programsRoot ? [{ name: 'app-1.12.0', isDirectory: () => true }] : []),
+    },
+    homedir: winHome,
+    env: { LOCALAPPDATA: `${winHome}\\AppData\\Local`, APPDATA: `${winHome}\\AppData\\Roaming` },
+  });
+  assert.ok(bothResolved);
+  assert.equal(bothResolved.version, '1.12.0');
+  assert.equal(bothResolved.asarPath, `${programsRoot}\\app-1.12.0\\resources\\app.asar`);
+  assert.ok(!bothResolved.portable);
+
+  // 1. Only portable exists -> found via locateClaude fallback + logs strategy, kind, and non-auto-update note.
+  const logs1 = [];
+  const rPortable = await runHeal({
+    root: path.join(dir, 'w1'),
+    platform: 'win32',
+    expectedPatchVersion: PATCH_VERSION,
+    resolveInstall: () => null,
+    fallbackLocate: () => ({ appPath: path.dirname(path.dirname(portableAsar)), asarPath: portableAsar, portable: true, platform: 'win32' }),
+    logger: (level, msg) => logs1.push(`${level}:${msg}`),
+    installFn: async () => { throw new Error('must not install'); },
+  });
+  assert.equal(rPortable.exitCode, EXIT_OK);
+  assert.equal(rPortable.strategy, 'locateClaude');
+  assert.equal(rPortable.kind, 'portable');
+  assert.equal(rPortable.install.asarPath, portableAsar);
+  assert.ok(logs1.some(l => l.includes('locateClaude') && l.includes('kind=portable')));
+  assert.ok(logs1.some(l => l.includes('does not auto-update')));
+
+  // 2. Both squirrel and portable exist -> squirrel wins via resolveClaudeInstall.
+  const logs2 = [];
+  const rBoth = await runHeal({
+    root: path.join(dir, 'w2'),
+    platform: 'win32',
+    expectedPatchVersion: PATCH_VERSION,
+    resolveInstall: () => ({
+      appPath: path.join(dir, 'squirrel'),
+      versionDir: path.join(dir, 'squirrel', 'app-1.12.0'),
+      asarPath: squirrelAsar,
+      version: '1.12.0',
+      platform: 'win32',
+    }),
+    fallbackLocate: () => ({ appPath: path.dirname(path.dirname(portableAsar)), asarPath: portableAsar, portable: true, platform: 'win32' }),
+    logger: (level, msg) => logs2.push(`${level}:${msg}`),
+    installFn: async () => { throw new Error('must not install'); },
+  });
+  assert.equal(rBoth.exitCode, EXIT_OK);
+  assert.equal(rBoth.strategy, 'resolveClaudeInstall');
+  assert.equal(rBoth.kind, 'squirrel');
+  assert.equal(rBoth.install.asarPath, squirrelAsar);
+  assert.ok(logs2.some(l => l.includes('resolveClaudeInstall') && l.includes('kind=squirrel')));
+  assert.ok(!logs2.some(l => l.includes('does not auto-update')));
+
+  // 3. Neither exists -> exit 1 with no install call.
+  let installCalls = 0;
+  const rNone = await runHeal({
+    root: path.join(dir, 'w3'),
+    platform: 'win32',
+    expectedPatchVersion: PATCH_VERSION,
+    resolveInstall: () => null,
+    fallbackLocate: () => null,
+    logger: () => {},
+    installFn: async () => { installCalls++; },
+  });
+  assert.equal(rNone.exitCode, EXIT_ERROR);
+  assert.equal(installCalls, 0);
+
+  // 4. MSIX install logs non-auto-update note.
+  const logs4 = [];
+  const rMsix = await runHeal({
+    root: path.join(dir, 'w4'),
+    platform: 'win32',
+    expectedPatchVersion: PATCH_VERSION,
+    resolveInstall: () => null,
+    fallbackLocate: () => ({ appPath: path.dirname(path.dirname(portableAsar)), asarPath: portableAsar, protected: true, platform: 'win32' }),
+    logger: (level, msg) => logs4.push(`${level}:${msg}`),
+    installFn: async () => { throw new Error('must not install'); },
+  });
+  assert.equal(rMsix.kind, 'msix');
+  assert.ok(logs4.some(l => l.includes('kind=msix')));
+  assert.ok(logs4.some(l => l.includes('does not auto-update')));
+});

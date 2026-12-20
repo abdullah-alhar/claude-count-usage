@@ -119,13 +119,58 @@ function deriveAppPathFromAsar(asarPath) {
   return dir;
 }
 
+function classifyInstallKind(install) {
+  if (!install) return 'other';
+  if (install.protected) return 'msix';
+  if (install.portable) return 'portable';
+  const versionBase = install.versionDir ? path.win32.basename(install.versionDir) : '';
+  const asarParent = install.asarPath ? path.win32.basename(path.win32.dirname(path.win32.dirname(install.asarPath))) : '';
+  if (/^app-/i.test(versionBase) || /^app-/i.test(asarParent) || (install.version && String(install.platform || '').toLowerCase() === 'win32')) {
+    return 'squirrel';
+  }
+  return 'other';
+}
+
+function resolveInstallForHeal({
+  platform = os.platform(),
+  resolveFn = resolveClaudeInstall,
+  fallbackLocateFn = null,
+  fsImpl = defaultFs,
+} = {}) {
+  const resolved = resolveFn ? resolveFn(platform, { fs: fsImpl }) : null;
+  if (platform === 'win32') {
+    if (resolved && resolved.asarPath && classifyInstallKind(resolved) === 'squirrel') {
+      return { install: resolved, strategy: 'resolveClaudeInstall', kind: 'squirrel' };
+    }
+    const fallback = fallbackLocateFn ? fallbackLocateFn() : null;
+    if (fallback && fallback.asarPath) {
+      return { install: fallback, strategy: 'locateClaude', kind: classifyInstallKind(fallback) };
+    }
+    if (resolved && resolved.asarPath) {
+      return { install: resolved, strategy: 'resolveClaudeInstall', kind: classifyInstallKind(resolved) };
+    }
+    return null;
+  }
+
+  if (resolved && resolved.asarPath) {
+    return { install: resolved, strategy: 'resolveClaudeInstall', kind: classifyInstallKind(resolved) };
+  }
+  const fallback = fallbackLocateFn ? fallbackLocateFn() : null;
+  if (fallback && fallback.asarPath) {
+    return { install: fallback, strategy: 'locateClaude', kind: classifyInstallKind(fallback) };
+  }
+  return null;
+}
+
 async function runHeal({
   root,
   asarPath = null,
   dryRun = false,
   expectedPatchVersion = PATCH_VERSION,
   platform = os.platform(),
-  locate = () => resolveClaudeInstall(platform, { fs: fsImpl }),
+  locate = null,
+  resolveInstall = null,
+  fallbackLocate = null,
   isClaudeRunning = () => false,
   installFn = async () => { throw new Error('installFn not provided'); },
   now = () => Date.now(),
@@ -156,13 +201,33 @@ async function runHeal({
   }
 
   try {
-    const install = asarPath
-      ? { appPath: deriveAppPathFromAsar(asarPath), asarPath, platform }
-      : locate();
+    let resolvedInfo = null;
+    if (asarPath) {
+      const explicitInstall = { appPath: deriveAppPathFromAsar(asarPath), asarPath, platform };
+      resolvedInfo = { install: explicitInstall, strategy: 'explicit', kind: classifyInstallKind(explicitInstall) };
+    } else if (locate && !fallbackLocate && !resolveInstall) {
+      const found = locate();
+      if (found && found.asarPath) {
+        resolvedInfo = { install: found, strategy: 'locate', kind: classifyInstallKind(found) };
+      }
+    } else {
+      resolvedInfo = resolveInstallForHeal({
+        platform,
+        resolveFn: resolveInstall || resolveClaudeInstall,
+        fallbackLocateFn: fallbackLocate || locate,
+        fsImpl,
+      });
+    }
 
-    if (!install || !install.asarPath) {
+    if (!resolvedInfo || !resolvedInfo.install || !resolvedInfo.install.asarPath) {
       emit('error', 'Claude Desktop installation not found.');
       return { exitCode: EXIT_ERROR, action: 'missing-install', state: 'missing', install: null };
+    }
+
+    const { install, strategy, kind } = resolvedInfo;
+    writeLog('info', `Resolved install via ${strategy} (kind=${kind}): ${install.asarPath}`);
+    if (kind === 'portable' || kind === 'msix') {
+      writeLog('info', `Install kind ${kind} does not auto-update, so heal only repairs an unpatched state.`);
     }
 
     const check = checkPatch({ asarPath: install.asarPath, expectedPatchVersion, fsImpl });
@@ -176,26 +241,28 @@ async function runHeal({
       }
       stdout(`state: ${check.state}`);
       stdout(`install: ${install.asarPath}`);
+      stdout(`strategy: ${strategy}`);
+      stdout(`kind: ${kind}`);
       stdout(`action: ${plannedAction}`);
       stdout(`details: ${check.details}`);
       const exitCode = (check.state === 'missing' || check.state === 'error') ? EXIT_ERROR : EXIT_OK;
-      return { exitCode, action: 'dry-run', plannedAction, state: check.state, details: check.details, install };
+      return { exitCode, action: 'dry-run', plannedAction, state: check.state, details: check.details, install, strategy, kind };
     }
 
     if (check.state === 'patched') {
       writeLog('info', `Already patched (${install.asarPath}): ${check.details}`);
-      return { exitCode: EXIT_OK, action: 'noop', state: 'patched', details: check.details, install };
+      return { exitCode: EXIT_OK, action: 'noop', state: 'patched', details: check.details, install, strategy, kind };
     }
 
     if (check.state === 'missing' || check.state === 'error') {
       writeLog('error', `Cannot heal (${check.state}) at ${install.asarPath}: ${check.details}`);
-      return { exitCode: EXIT_ERROR, action: 'error', state: check.state, details: check.details, install };
+      return { exitCode: EXIT_ERROR, action: 'error', state: check.state, details: check.details, install, strategy, kind };
     }
 
     // state is 'unpatched' or 'stale'
     if (isClaudeRunning()) {
       writeLog('info', `Deferred heal (${check.state}) at ${install.asarPath}: Claude is running`);
-      return { exitCode: EXIT_RETRY_LATER, action: 'deferred', state: check.state, details: check.details, install };
+      return { exitCode: EXIT_RETRY_LATER, action: 'deferred', state: check.state, details: check.details, install, strategy, kind };
     }
 
     writeLog('info', `Healing (${check.state}) at ${install.asarPath}: ${check.details}`);
@@ -204,20 +271,20 @@ async function runHeal({
     } catch (err) {
       if (err && err.exitCode === EXIT_RETRY_LATER) {
         writeLog('info', `Deferred heal (${check.state}) at ${install.asarPath}: ${err.message || 'Claude is running'}`);
-        return { exitCode: EXIT_RETRY_LATER, action: 'deferred', state: check.state, details: err.message || 'Claude is running', install };
+        return { exitCode: EXIT_RETRY_LATER, action: 'deferred', state: check.state, details: err.message || 'Claude is running', install, strategy, kind };
       }
       writeLog('error', `Heal failed during install at ${install.asarPath}: ${err.message || err}`);
-      return { exitCode: EXIT_ERROR, action: 'install-failed', state: check.state, error: err.message || String(err), install };
+      return { exitCode: EXIT_ERROR, action: 'install-failed', state: check.state, error: err.message || String(err), install, strategy, kind };
     }
 
     const after = checkPatch({ asarPath: install.asarPath, expectedPatchVersion, fsImpl });
     if (after.state === 'patched') {
       writeLog('info', `Heal succeeded at ${install.asarPath}: ${after.details}`);
-      return { exitCode: EXIT_OK, action: 'healed', state: after.state, details: after.details, install };
+      return { exitCode: EXIT_OK, action: 'healed', state: after.state, details: after.details, install, strategy, kind };
     }
 
     writeLog('error', `Heal verification failed (${after.state}) at ${install.asarPath}: ${after.details}`);
-    return { exitCode: EXIT_ERROR, action: 'verify-failed', state: after.state, details: after.details, install };
+    return { exitCode: EXIT_ERROR, action: 'verify-failed', state: after.state, details: after.details, install, strategy, kind };
   } finally {
     lock.release();
   }
@@ -237,6 +304,8 @@ if (typeof module !== 'undefined' && module.exports) {
     createHealLogger,
     acquireHealLock,
     deriveAppPathFromAsar,
+    classifyInstallKind,
+    resolveInstallForHeal,
     runHeal,
   };
 }
