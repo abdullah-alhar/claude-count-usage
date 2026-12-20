@@ -25,6 +25,7 @@ const {
   MARKER_FILENAME,
   PATCH_VERSION,
   readExpectedPayloadVersion,
+  readAsarHeaderMinimal,
   buildMarkerPayload,
   checkPatch,
   resolveClaudeInstall,
@@ -2695,6 +2696,102 @@ function cmdCheck() {
 // avoids re-implementing a weaker path search in shell/batch that
 // misses non-standard install locations (e.g. MSI/portable copies).
 
+function locateDoctorApp(homedir, fsImpl) {
+  const macAppPaths = ['/Applications/Claude.app', path.join(homedir, 'Applications', 'Claude.app')];
+  const found = resolveClaudeInstall('darwin', { fs: fsImpl, homedir, macAppPaths });
+  if (found) return found;
+  // Even with a missing ASAR we can inspect the bundle and its signature.
+  const appPath = macAppPaths.find(dir => fsImpl.existsSync(dir));
+  return appPath ? { appPath, asarPath: path.join(appPath, 'Contents', 'Resources', 'app.asar') } : null;
+}
+
+function latestClaudeCrash(homedir, fsImpl) {
+  const dir = path.join(homedir, 'Library', 'Logs', 'DiagnosticReports');
+  let latest = null;
+  try {
+    for (const name of fsImpl.readdirSync(dir)) {
+      if (!/^Claude(?:[-_ ].*)?\.(?:ips|crash)$/i.test(name)) continue;
+      const stat = fsImpl.lstatSync(path.join(dir, name));
+      if (stat.isFile() && (!latest || stat.mtimeMs > latest.time)) latest = { name, time: stat.mtimeMs };
+    }
+  } catch (err) {
+    return err.code === 'ENOENT' ? 'none found' : 'unavailable';
+  }
+  return latest?.name || 'none found';
+}
+
+function doctor({
+  platform = os.platform(), homedir = os.homedir(), fsImpl = fs, run = spawnSync,
+  locate = () => locateDoctorApp(homedir, fsImpl),
+  uid = typeof process.getuid === 'function' ? process.getuid() : null,
+} = {}) {
+  if (platform !== 'darwin') return 'Claude Count Usage doctor currently supports macOS only.';
+  const install = locate();
+  const probe = (cmd, args) => {
+    try {
+      const res = run(cmd, args, { encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024 });
+      return res.error || res.status == null ? null : res;
+    } catch { return null; }
+  };
+  let job = null;
+  const status = collectHealStatus({
+    platform, homedir, fsImpl, uid, locate: () => install, logLimit: 50,
+    execImpl: (_cmd, args) => {
+      job = probe('/bin/launchctl', args);
+      return job;
+    },
+  });
+  const lines = ['=== Claude Count Usage doctor (read-only) ==='];
+  const yes = value => value ? 'yes' : 'no';
+  const value = result => result?.status === 0 ? (result.stdout || '').trim() : '';
+  lines.push(`Claude app: ${install?.appPath || 'not found'}`);
+  lines.push(`Patch state: ${status.patchState} (${status.patchDetails})`);
+  if (install) {
+    const { appPath, asarPath } = install;
+    const plist = path.join(appPath, 'Contents', 'Info.plist');
+    const version = value(probe('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist]));
+    // Only inspect an existing plist.
+    const hash = fsImpl.existsSync(plist) ? value(probe('/usr/libexec/PlistBuddy',
+      ['-c', 'Print :ElectronAsarIntegrity:Resources/app.asar:hash', plist])).toLowerCase() : '';
+    const expected = /^[a-f0-9]{64}$/.test(hash) ? hash : null;
+    let actual = null;
+    try {
+      const { fd, headerBuf } = readAsarHeaderMinimal(asarPath, fsImpl);
+      try { actual = crypto.createHash('sha256').update(headerBuf).digest('hex'); }
+      finally { fsImpl.closeSync(fd); }
+    } catch { /* A damaged ASAR must not prevent the remaining checks. */ }
+    lines.push(`Claude version: ${version || 'unavailable'}`);
+    lines.push(`Info.plist ASAR SHA-256: ${expected || 'unavailable'}`);
+    lines.push(`ASAR header SHA-256: ${actual || 'unavailable'}`);
+    lines.push(`Integrity: ${expected && actual ? (expected === actual ? 'match' : 'MISMATCH') : 'unknown'}`);
+    const signature = probe('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]);
+    lines.push(`codesign: ${signature ? (signature.status === 0 ? 'pass' : 'FAIL') + ' (exit ' + signature.status + ')' : 'unavailable'}`);
+    const attrs = probe('/usr/bin/xattr', ['-r', appPath]);
+    const quarantined = /\bcom\.apple\.quarantine\b/.test(value(attrs));
+    lines.push(`Quarantine: ${attrs?.status === 0 ? (quarantined ? 'present' : 'absent') : 'unknown'}`);
+  }
+  const agent = status.launchAgent;
+  const loaded = !job || ![0, 113].includes(job.status) ? 'unknown' : yes(agent.loaded);
+  lines.push(`LaunchAgent: plist=${yes(agent.plistExists)}, loaded=${loaded}`);
+  if (agent.plistExists) {
+    lines.push(`Node executable: ${yes(agent.node.executable)} | Script exists: ${yes(agent.scriptExists)} | Inside heal-agent: ${yes(agent.scriptInside)}`);
+  }
+  if (!agent.plistExists && !agent.loaded && !fsImpl.existsSync(status.agentDir)) {
+    lines.push('Heal agent: not installed');
+  } else {
+    lines.push(`Heal agent: ${status.missingRuntimeFiles.length ? 'missing ' + status.missingRuntimeFiles.join(', ') : 'complete'}`);
+    lines.push(`VERSION: ${status.version || 'missing'} | PATCH_VERSION: ${status.healFiles.installedPatchVersion || 'missing'} | Expected: ${PATCH_VERSION} | Match: ${yes(status.versionMatches && status.healFiles.patchVersionMatches)}`);
+  }
+  lines.push(`Latest Claude crash report: ${latestClaudeCrash(homedir, fsImpl)}`);
+  lines.push(`Last logged heal exit: ${status.log.lastExitCode ?? 'unknown'}`);
+  lines.push('heal.log (last 50 nonempty lines):', ...(status.log.lines.length ? status.log.lines : ['(empty or unavailable)']));
+  return lines.join('\n').split(homedir).join('~')
+    .replace(/\b(?:cookie|authorization|x-api-key)\s*:[^\r\n]*/gi, '[redacted header]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/https?:\/\/\S+/gi, '[URL]')
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]');
+}
+
 function cmdLocate() {
   const install = locateClaude();
   if (!install) {
@@ -2839,6 +2936,10 @@ if (require.main === module) {
   const macWorker = os.platform() === 'darwin' && rest.includes('--mac-install-worker');
 
   (async () => {
+    if (cmd === 'doctor') {
+      console.log(doctor());
+      return;
+    }
     if (cmd === '--enable-heal-only' || cmd === '--disable-heal') {
       return manageHealAgent(cmd, { printOnly, purge: allArgs.includes('--purge') });
     }
@@ -2973,6 +3074,7 @@ if (require.main === module) {
   node desktop-injector.js install [extensionDir] [--with-heal] [--print-only]
   node desktop-injector.js patch   [extensionDir] [--with-heal] [--print-only]
   node desktop-injector.js --heal  [--dry-run] [--asar <path>] [--app-path <path>] [--i-know-this-is-real]
+  node desktop-injector.js doctor
   node desktop-injector.js --heal-status
   node desktop-injector.js --enable-heal-only [--print-only]
   node desktop-injector.js --disable-heal [--purge] [--print-only]
@@ -3006,6 +3108,7 @@ module.exports = {
   readAsarHeader,
   isAsarPatched,
   updateInfoPlistHash,
+  doctor,
   cmdLocate,
   cmdDelete,
   cmdUpdate,

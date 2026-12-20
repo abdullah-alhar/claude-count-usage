@@ -86,6 +86,16 @@ Version 1.8.0 checks Claude Desktop's official release before patching, installs
 
 ---
 
+### Read-only diagnostics on macOS
+
+From the repository folder, run the following command to print one report.
+
+```sh
+node desktop-injector.js doctor
+```
+
+Check the Claude version, patch marker, ASAR header hash against Info.plist, code signature, quarantine attributes and self-heal registration. The report includes the latest Claude crash filename and up to 50 lines of heal.log. It does not open crash reports, change Claude or register a job. An unavailable check means the command could not verify that item. Review log lines for private details before sharing.
+
 ## Building an update
 
 `scripts/build-package.js` builds `ccu-extension.zip`, `scripts/build-migration-installers.sh` builds the two graphical installer ZIPs, and `scripts/make-manifest.js` writes `latest.json` for existing updaters. Run the Release workflow manually to build and publish a release, or push a matching `v*` tag. Either path verifies the local package and the digests GitHub reports for the uploaded assets before publishing.
