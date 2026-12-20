@@ -102,6 +102,11 @@ test('output contains every required field for a minimal fake DOM', () => {
 			}[name] || null),
 		},
 		usageUI: {
+			state: {
+				usageData: { readingState: 'http-403', orgId: 'private-org', errorDetails: 'private-response',
+					limits: { session: { percentage: 42, source: 'cache' } } },
+				loadErrorRefresh: { attempts: 2 }
+			},
 			chip: {
 				headerMode: 'shrunk',
 				headerObstacleCache: { obstacles: [{}, {}, {}] },
@@ -110,6 +115,8 @@ test('output contains every required field for a minimal fake DOM', () => {
 	};
 
 	const report = collectLayoutDiagnostics(doc, win);
+	assert.deepEqual(report.usage, { response: 'http-403', session: 'cache', weekly: 'missing', retryAttempts: 2 });
+	assert.doesNotMatch(JSON.stringify(report), /private-org|private-response/);
 	assert.equal(report.version, '2.0.1');
 	assert.match(report.generatedAt, /^\d{4}-\d{2}-\d{2}T/);
 	assert.deepEqual(report.viewport, { w: 1288, h: 673, devicePixelRatio: 2 });

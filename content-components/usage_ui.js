@@ -615,7 +615,10 @@ class UsageUI {
 		const { usageData } = this.state;
 		if (!usageData) return;
 
-		if (!usageData.loadError) {
+		// A successful free-plan response can legitimately contain no limits.
+		const gap = usageData.subscriptionTier !== 'claude_free' &&
+			(usageData.readingState === 'empty' || (usageData.readingState === 'partial' && usageData.retainedReading));
+		if (!usageData.loadError && !gap) {
 			this.state.loadErrorRefresh = null;
 			return;
 		}
@@ -631,7 +634,7 @@ class UsageUI {
 			this.state.loadErrorRefresh = { requestedAt: now, attempts: 0 };
 		}
 
-		Log('UsageUI: Usage data failed to load, requesting fresh data');
+		Log('UsageUI: Retrying missing usage windows');
 		sendBackgroundMessage({ type: 'requestData' }).catch(async (error) => {
 			// As with expired limits, a request that never reached the background should retry at
 			// the base interval rather than back off toward the ceiling.

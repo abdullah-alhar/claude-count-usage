@@ -48,6 +48,7 @@ class UsageData {
 		this.fetchSuccess = data.fetchSuccess ?? (!this.loadError && (data.limits ? true : false));
 		this.readingAt = data.readingAt || null;
 		this.retainedReading = data.retainedReading === true;
+		this.readingState = data.readingState || null;
 		this.errorDetails = data.errorDetails || null;
 	}
 
@@ -313,6 +314,7 @@ class UsageData {
 			fetchSuccess: this.fetchSuccess,
 			readingAt: this.readingAt,
 			retainedReading: this.retainedReading,
+			readingState: this.readingState,
 			errorDetails: this.errorDetails
 		};
 	}
