@@ -23,6 +23,12 @@
 .seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 .seg button{height:40px;border-radius:10px;border:1px solid #2C2C32;background:#1E1E23;color:#B4B4BC;font-size:12px}
 .seg button[aria-pressed=true]{border:2px solid #7FA3FF;background:#1C2233;color:#ECECEE;font-weight:600}
+[data-meter=session][data-severity=normal]{--bar:#E8875F}
+[data-meter=weekly][data-severity=normal]{--bar:#7FA3FF}
+[data-meter][data-severity=warning]{--bar:#F2B84B}
+[data-meter][data-severity=critical]{--bar:#E5534B}
+.bar i[data-severity]{background:var(--bar)}
+b[data-severity]{color:var(--bar)}
 </style>
 <div class="w" style="width:400px;height:640px;padding:20px">
 <div style="height:100%;background:#16161A;border:1px solid #2C2C32;border-radius:18px;display:flex;flex-direction:column;overflow:hidden">
