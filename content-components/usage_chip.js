@@ -13,6 +13,22 @@ function getSeverity(pct) {
 	return 'normal';
 }
 
+function getUsageWarning(meter, label) {
+	if (!meter?.visible) return null;
+	const level = getSeverity(meter.percent);
+	if (level === 'normal') return null;
+	const threshold = SEVERITY_THRESHOLDS[level];
+	return `${label} usage reached ${threshold}%`;
+}
+
+function formatUsageWarnings(meters, warnEnabled) {
+	if (!warnEnabled) return '';
+	return meters.flatMap((meter, i) => {
+		const msg = getUsageWarning(meter, i ? 'Weekly' : 'Session');
+		return msg ? [msg] : [];
+	}).join(' · ');
+}
+
 // Static handoff markup only. Account data is assigned through DOM properties.
 const CounterView = (() => {
 	const refresh = `<button class="ib" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg></button>`;
@@ -516,11 +532,7 @@ class UsageChip {
 			this.lastKey = key;
 			this.lastView = this.view;
 		}
-		const warnings = meters.flatMap((meter, i) => {
-			if (!this.ui.state.warn || !meter.visible || meter.percent < 80) return [];
-			return [(i ? 'Weekly' : 'Session') + (meter.percent >= 95 ? ' usage reached 95%' : ' usage reached 80%')];
-		});
-		const warning = warnings.join(' · ');
+		const warning = formatUsageWarnings(meters, this.ui.state.warn);
 		if (warning !== this.warning) {
 			this.warning = warning;
 			this.status.textContent = warning;
@@ -760,6 +772,8 @@ if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
 		SEVERITY_THRESHOLDS,
 		getSeverity,
+		getUsageWarning,
+		formatUsageWarnings,
 		CounterView,
 		resolveHeaderSlot,
 		collectHeaderObstacles,
