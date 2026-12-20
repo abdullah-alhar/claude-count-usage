@@ -21,6 +21,15 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync, spawn, spawnSync } = require('child_process');
 const updater = require('./ccu-update.js');
+const {
+  MARKER_FILENAME,
+  readExpectedPayloadVersion,
+  buildMarkerPayload,
+  checkPatch,
+  resolveClaudeInstall,
+} = require('./heal/check.js');
+const { registerHealScheduler, unregisterHealScheduler } = require('./heal/scheduler.js');
+const { runHeal } = require('./heal/runner.js');
 
 const MARKER = '// __CLAUDE_COUNT_USAGE_WRAPPER__';
 const RUNTIME_FILES = ['wrapper-runtime.js', 'ccu-update.js'];
@@ -833,11 +842,24 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
   const wrapperSource = generateWrapperSource(relativeRequire);
   const wrapperBuf = Buffer.from(wrapperSource, 'utf8');
 
+  const payloadVersion = readExtensionVersion(extensionDir) || readExpectedPayloadVersion(__dirname) || '';
+  let existingMarkerMatches = false;
+  const existingMarkerNode = getNode(header, MARKER_FILENAME);
+  if (existingMarkerNode) {
+    try {
+      const markerBufExisting = readFileFromAsar(asarPath, dataOffset, existingMarkerNode);
+      const parsedMarker = markerBufExisting ? JSON.parse(markerBufExisting.toString('utf8')) : null;
+      existingMarkerMatches = !!parsedMarker && parsedMarker.payloadVersion === payloadVersion;
+    } catch {
+      existingMarkerMatches = false;
+    }
+  }
+
   // Normal updates only replace files in the user folder. The asar is rewritten once (to install
-  // this bootstrap) and then never again, which avoids re-signing and touching a running bundle.
+  // this bootstrap and marker) and then never again, which avoids re-signing and touching a running bundle.
   const earlierBootstrap = wrapperSource.replace("  path.join(ccuRoot(), 'runtime.old', 'wrapper-runtime.js'),\n", '');
   const currentSource = currentMainBuf?.toString('utf8');
-  if (pkg.main === wrapperRelPath && [wrapperSource, earlierBootstrap].includes(currentSource)) {
+  if (pkg.main === wrapperRelPath && [wrapperSource, earlierBootstrap].includes(currentSource) && existingMarkerMatches) {
     console.log('app.asar already loads the user runtime; keeping the signed bundle intact.');
     return { asarPath, backupAsar: null, alreadyPatched: true };
   }
@@ -848,6 +870,13 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
   pkg._originalMain = originalMain;
   pkg.main = wrapperRelPath;
   const newPkgBuf = Buffer.from(JSON.stringify(pkg, null, 2), 'utf8');
+
+  // Build patch marker written at the ASAR root before header serialization/integrity hashing.
+  const markerPayload = buildMarkerPayload({
+    payloadVersion,
+    claudeVersion: pkg.version || '',
+  });
+  const markerBuf = Buffer.from(JSON.stringify(markerPayload, null, 2), 'utf8');
 
   // Collect all files in header to rebuild archive
   const fileEntries = [];
@@ -873,6 +902,7 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
   const replacements = new Map();
   replacements.set('package.json', newPkgBuf);
   replacements.set(wrapperRelPath, wrapperBuf);
+  replacements.set(MARKER_FILENAME, markerBuf);
 
   // Update header node entries
   setNode(header, wrapperRelPath, {
@@ -885,6 +915,12 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
     size: newPkgBuf.length,
     offset: '0',
     integrity: computeIntegrity(newPkgBuf)
+  });
+
+  setNode(header, MARKER_FILENAME, {
+    size: markerBuf.length,
+    offset: '0',
+    integrity: computeIntegrity(markerBuf)
   });
 
   // Recompute offsets
@@ -1962,8 +1998,48 @@ async function installMacDesktop(extensionDir) {
   }
 }
 
-async function cmdInstall(extensionDir) {
-  if (os.platform() === 'darwin') return installMacDesktop(extensionDir);
+function installHealAgentFiles(sourceDir, root = updater.ccuRoot()) {
+  const destRuntime = updater.runtimeDir(root);
+  fs.mkdirSync(destRuntime, { recursive: true });
+  const injectorSrc = path.join(sourceDir, 'desktop-injector.js');
+  if (!fs.existsSync(injectorSrc)) {
+    throw new Error(`Missing desktop-injector.js at ${injectorSrc}`);
+  }
+  const destInjector = path.join(destRuntime, 'desktop-injector.js');
+  fs.copyFileSync(injectorSrc, destInjector);
+  for (const file of RUNTIME_FILES) {
+    const src = path.join(sourceDir, file);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(destRuntime, file));
+  }
+  const healSrc = path.join(sourceDir, 'heal');
+  const healDest = path.join(destRuntime, 'heal');
+  if (fs.existsSync(healSrc)) {
+    fs.rmSync(healDest, { recursive: true, force: true });
+    fs.cpSync(healSrc, healDest, { recursive: true });
+  }
+  return destInjector;
+}
+
+function enableHealScheduler(sourceDir) {
+  const root = updater.ccuRoot();
+  const scriptPath = installHealAgentFiles(sourceDir, root);
+  const logPath = path.join(root, 'logs', 'heal.log');
+  const result = registerHealScheduler({
+    platform: os.platform(),
+    nodePath: process.execPath,
+    scriptPath,
+    logPath,
+  });
+  console.log('Enabled self-heal scheduler:', result.plistPath || (result.taskNames || []).join(', '));
+  return result;
+}
+
+async function cmdInstall(extensionDir, options = {}) {
+  if (os.platform() === 'darwin') {
+    await installMacDesktop(extensionDir);
+    if (options.withHeal) enableHealScheduler(__dirname);
+    return;
+  }
   closeRunningClaude();
   let install = locateClaude();
 
@@ -2020,11 +2096,16 @@ async function cmdInstall(extensionDir) {
     throw new Error(`Verification failed: ${install.asarPath} does not contain the injection marker after patching.`);
   }
 
+  if (options.withHeal) enableHealScheduler(__dirname);
   if (install.platform !== 'darwin') console.log('\n Claude Count Usage installed successfully into Claude Desktop!');
 }
 
-async function cmdPatch(extensionDir) {
-  if (os.platform() === 'darwin') return installMacDesktop(extensionDir);
+async function cmdPatch(extensionDir, options = {}) {
+  if (os.platform() === 'darwin') {
+    await installMacDesktop(extensionDir);
+    if (options.withHeal) enableHealScheduler(__dirname);
+    return;
+  }
   closeRunningClaude();
   const install = locateClaude();
   if (!install) {
@@ -2041,6 +2122,7 @@ async function cmdPatch(extensionDir) {
   if (!isAsarPatched(install.asarPath)) {
     throw new Error(`Verification failed: ${install.asarPath} does not contain the injection marker after patching.`);
   }
+  if (options.withHeal) enableHealScheduler(__dirname);
   if (install.platform !== 'darwin') console.log('Patched successfully.');
 }
 
@@ -2070,6 +2152,7 @@ function cmdUnpatch() {
   if (install.platform === 'darwin') checkMacBundleAccess(install);
   unpatchAsar(install.asarPath);
   clearServiceWorkerCache();
+  try { unregisterHealScheduler(); } catch {}
   try { fs.rmSync(updater.ccuRoot(), { recursive: true, force: true }); } catch {}
   if (install.platform === 'darwin') {
     cleanupMacLeftovers(install.appPath);
@@ -2176,6 +2259,7 @@ async function cmdDelete({ locate = locateClaude, patched = isAsarPatched, ask =
   for (const target of paths) console.log(target);
   if (!await ask('Remove these folders?')) return;
   if (appPath) closeRunningClaude();
+  try { unregisterHealScheduler(); } catch {}
   for (const target of paths) remove(target, { recursive: true, force: true });
   if (appPath && await ask('Install official Claude Desktop?')) await restoreOfficialClaude(appPath);
 }
@@ -2197,12 +2281,12 @@ async function cmdUpdate(zipPath, options = {}) {
 
 // ─── CLI Entrypoint ─────────────────────────────────────────
 
-async function runMacInstaller(cmd, extensionDir) {
+async function runMacInstaller(cmd, extensionDir, extraArgs = []) {
   const logPath = path.join(os.homedir(), 'ccu-install.log');
   const log = fs.openSync(logPath, 'w', 0o600);
   try {
     // Capture inherited tool output as well as installer messages.
-    const worker = spawn(process.execPath, [__filename, cmd, extensionDir, '--mac-install-worker'], {
+    const worker = spawn(process.execPath, [__filename, cmd, extensionDir, '--mac-install-worker', ...extraArgs], {
       stdio: ['inherit', 'pipe', 'pipe']
     });
     let logError;
@@ -2246,17 +2330,46 @@ async function runMacInstaller(cmd, extensionDir) {
 
 if (require.main === module) {
   const [, , cmd, arg1, ...rest] = process.argv;
-  const extDir = arg1 || __dirname;
+  const allArgs = process.argv.slice(2);
+  const extDir = (arg1 && !arg1.startsWith('--')) ? arg1 : __dirname;
   const flag = (name, fallback = null) => {
-    const i = rest.indexOf(name);
-    return i >= 0 && rest[i + 1] ? rest[i + 1] : fallback;
+    const i = allArgs.indexOf(name);
+    return i >= 0 && allArgs[i + 1] ? allArgs[i + 1] : fallback;
   };
+  const withHeal = allArgs.includes('--with-heal');
   const macWorker = os.platform() === 'darwin' && rest.includes('--mac-install-worker');
 
   (async () => {
+    if (cmd === '--heal') {
+      const root = updater.ccuRoot();
+      const storedExt = updater.extensionDir(root);
+      const healExtDir = fs.existsSync(storedExt) ? storedExt : __dirname;
+      const expectedPayloadVersion = readExtensionVersion(healExtDir) || readExpectedPayloadVersion(__dirname);
+      const result = await runHeal({
+        root,
+        asarPath: flag('--asar'),
+        dryRun: allArgs.includes('--dry-run'),
+        expectedPayloadVersion,
+        platform: os.platform(),
+        locate: () => resolveClaudeInstall(os.platform(), { fs }) || locateClaude(),
+        isClaudeRunning,
+        installFn: async () => {
+          const prevSkip = process.env.CCU_SKIP_VERSION_CHECK;
+          process.env.CCU_SKIP_VERSION_CHECK = '1';
+          try {
+            await cmdInstall(healExtDir, { withHeal: false, quiet: true });
+          } finally {
+            if (prevSkip === undefined) delete process.env.CCU_SKIP_VERSION_CHECK;
+            else process.env.CCU_SKIP_VERSION_CHECK = prevSkip;
+          }
+        },
+      });
+      process.exit(result.exitCode);
+      return;
+    }
     if (os.platform() === 'darwin' && !macWorker && ['install', 'patch', 'unpatch'].includes(cmd)) {
       try {
-        process.exitCode = await runMacInstaller(cmd, extDir);
+        process.exitCode = await runMacInstaller(cmd, extDir, withHeal ? ['--with-heal'] : []);
       } catch (err) {
         console.error(`Claude Count Usage ${cmd} failed: ${err.message}`);
         process.exitCode = 1;
@@ -2265,12 +2378,12 @@ if (require.main === module) {
     }
     switch (cmd) {
       case 'install':
-        await cmdInstall(extDir);
+        await cmdInstall(extDir, { withHeal });
         if (macWorker) return;
         process.exit(0);
         break;
       case 'patch':
-        await cmdPatch(extDir);
+        await cmdPatch(extDir, { withHeal });
         if (rest.includes('--launch')) await launchClaude();
         if (macWorker) return;
         process.exit(0);
@@ -2297,8 +2410,9 @@ if (require.main === module) {
         break;
       default:
         console.log(`Usage:
-  node desktop-injector.js install [extensionDir]
-  node desktop-injector.js patch   [extensionDir]
+  node desktop-injector.js install [extensionDir] [--with-heal]
+  node desktop-injector.js patch   [extensionDir] [--with-heal]
+  node desktop-injector.js --heal  [--dry-run] [--asar <path>]
   node desktop-injector.js unpatch
   node desktop-injector.js update  <package.zip> [--sha256 <hash>] [--version <version>]
   node desktop-injector.js check
@@ -2344,5 +2458,9 @@ module.exports = {
   asarBackupPath,
   signMacNative,
   asarIntegrityEnforced,
-  MARKER
+  MARKER,
+  MARKER_FILENAME,
+  computeAsarHeaderHash,
+  checkPatch,
+  resolveClaudeInstall
 };
