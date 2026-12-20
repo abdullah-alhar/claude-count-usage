@@ -4,6 +4,10 @@
 // query strings, hashes, or URL IDs.
 
 const DIAG_CHAT_MENU_SELECTOR = '[data-testid="chat-title-split"]';
+const DIAG_TITLE_ANCHOR_SELECTORS = [
+	'[data-testid="chat-title-menu"]',
+	'[data-testid="chat-title-split"]',
+];
 const DIAG_HEADER_BAND_SELECTORS = [
 	'[role="toolbar"][aria-label="Page tools"]',
 	'[data-testid="chat-header"]',
@@ -224,18 +228,50 @@ function diagResolveAnchor(name, doc, win, fallbackSelectors) {
 			const anchor = lm.getAnchor(name);
 			if (anchor) {
 				const target = anchor.sidebar || anchor.insertAfter || anchor.parent || anchor.referenceNode || null;
-				return {
+				const result = {
 					found: true,
 					count: 1,
 					rect: diagRectOf(target),
-					selectorUsed: anchor.label ? `LayoutManager:${name}:${anchor.label}` : `LayoutManager:${name}`,
+					selectorUsed: anchor.selectorUsed || (anchor.label ? `LayoutManager:${name}:${anchor.label}` : `LayoutManager:${name}`),
 				};
+				if (anchor.strategy) result.strategy = anchor.strategy;
+				return result;
 			}
 		} catch {
 			// Fall through to direct selector inspection.
 		}
 	}
 	return diagResolveSelector(doc, fallbackSelectors);
+}
+
+function diagResolveTitleArea(doc, win, chatMenuSelector) {
+	const resolveFn = win?.resolveTitleAnchor || (typeof resolveTitleAnchor === 'function' ? resolveTitleAnchor : null);
+	const fromLayout = diagResolveAnchor('titleArea', doc, win, [chatMenuSelector]);
+	if (fromLayout.found && fromLayout.strategy) return fromLayout;
+	if (resolveFn) {
+		try {
+			const resolved = resolveFn(doc, win);
+			if (resolved?.el) {
+				return {
+					found: true,
+					count: 1,
+					rect: diagRectOf(resolved.el),
+					selectorUsed: resolved.selectorUsed || null,
+					strategy: resolved.strategy || null,
+				};
+			}
+			return {
+				found: false,
+				count: 0,
+				rect: null,
+				selectorUsed: null,
+				strategy: null,
+			};
+		} catch {
+			// Fall through.
+		}
+	}
+	return { ...fromLayout, strategy: fromLayout.strategy || null };
 }
 
 function diagFindHeaderBand(doc, win) {
@@ -473,7 +509,7 @@ function collectLayoutDiagnostics(doc, win) {
 		DIAG_CHAT_MENU_SELECTOR;
 
 	const headerBand = diagFindHeaderBand(d, w);
-	const titleAnchor = diagResolveAnchor('titleArea', d, w, [chatMenuSelector]);
+	const titleAnchor = diagResolveTitleArea(d, w, chatMenuSelector);
 	const sidebarAnchor = diagResolveAnchor('sidebar', d, w, DIAG_SIDEBAR_SELECTORS);
 	const composerAnchor = diagResolveAnchor('composer', d, w, DIAG_COMPOSER_SELECTORS);
 
@@ -485,7 +521,20 @@ function collectLayoutDiagnostics(doc, win) {
 		cur = cur.parentElement || null;
 	}
 
-	const chatMenuMatches = diagQueryAll(d, chatMenuSelector);
+	const titleAnchorSelectors = Array.isArray(w?.TITLE_ANCHOR_SELECTORS)
+		? w.TITLE_ANCHOR_SELECTORS
+		: (typeof TITLE_ANCHOR_SELECTORS !== 'undefined' && Array.isArray(TITLE_ANCHOR_SELECTORS)
+			? TITLE_ANCHOR_SELECTORS
+			: DIAG_TITLE_ANCHOR_SELECTORS);
+	const chatMenuCandidates = titleAnchorSelectors.map(selector => {
+		const matches = diagQueryAll(d, selector);
+		return {
+			selector,
+			matched: matches.length > 0,
+			count: matches.length,
+			rect: diagRectOf(matches[0]),
+		};
+	});
 
 	const ui = w?.usageUI || (typeof usageUI !== 'undefined' ? usageUI : null);
 	const chip = ui?.chip || null;
@@ -522,12 +571,7 @@ function collectLayoutDiagnostics(doc, win) {
 			mounted: !!lengthHost,
 			hostRect: diagRectOf(lengthHost),
 			styles: hostChain,
-			chatMenu: {
-				selector: chatMenuSelector,
-				matched: chatMenuMatches.length > 0,
-				count: chatMenuMatches.length,
-				rect: diagRectOf(chatMenuMatches[0]),
-			},
+			chatMenu: chatMenuCandidates,
 			headerTestIds: diagHeaderTestIds(headerBand.element),
 		},
 		fixedCorner: fixedScan.fixedCorner,
