@@ -141,7 +141,26 @@ test('status identifies a missing module, wrong VERSION and escaped script', t =
   assert.match(text, /ERROR: Plist script outside heal-agent/);
 });
 
-test('live extension and its alias skip payload writes and deletions, using only agent helpers', t => {
+test('different payload realpaths replace the installed extension with the source files', t => {
+  const f = fixture(t);
+  const source = path.join(f.homedir, 'installer');
+  const installed = updater.extensionDir(f.root);
+  payload(source);
+  helpers(source);
+  payload(installed);
+  fs.writeFileSync(path.join(installed, 'obsolete.js'), '// previous release');
+  fs.writeFileSync(path.join(source, 'background.js'), '// new background');
+  fs.writeFileSync(path.join(source, 'bg-components/update-check.js'), '// new update check');
+
+  installUserRuntime(source, { root: f.root });
+
+  assert.ok(!fs.existsSync(path.join(installed, 'obsolete.js')));
+  for (const name of ['manifest.json', 'background.js', 'bg-components/update-check.js', 'content-components/settings_card.js']) {
+    assert.deepEqual(fs.readFileSync(path.join(installed, name)), fs.readFileSync(path.join(source, name)), name);
+  }
+});
+
+test('self-copy guard skips payload writes and deletions for the same realpath and its alias', t => {
   const f = fixture(t);
   f.enable();
   const ext = path.join(f.root, 'extension');
