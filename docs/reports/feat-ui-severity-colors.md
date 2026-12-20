@@ -102,3 +102,8 @@ Restored three-tier severity colors (`normal`, `warning`, `critical`) on the v2 
 2. **Optional live check in Claude Desktop DevTools** (temporary, in-memory only — reverts on reload, zero code changes):
    - After updating payload files and reloading Claude Desktop, open DevTools on the Claude window, locate the widget shadow root (`document.querySelector('[data-ccu-counter]').shadowRoot`), and inspect/set `data-severity` to `normal`, `warning`, or `critical` on any `[data-meter]` `<i>` or `<b>` element to preview all three states live in `header`, `sidebar`, and `composer` placements without modifying real usage data.
 3. **Review and push** `feat/ui-severity-colors` (do not merge until reviewed and the color choices in "Findings needing a design decision" are signed off).
+
+# Suggested next step
+- Visually review the before/after and all-state screenshots linked in chat, then sign off on the `#F2B84B` warning amber and `#E5534B` weekly critical transition (or specify updated hex tokens if you want a change).
+- Push `feat/ui-severity-colors` and test live across all three placements before merging.
+- Optionally, in a separate task, decide whether the existing `"Warn at 80% and 95%"` alert text should remain distinct from the 70%/90% bar severity thresholds.
