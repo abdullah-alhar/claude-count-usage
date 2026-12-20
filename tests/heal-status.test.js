@@ -66,6 +66,10 @@ function seedHealRuntime(root, patchVersion = PATCH_VERSION) {
   fs.writeFileSync(path.join(healDir, 'check.js'), `const PATCH_VERSION = '${patchVersion}';\n`);
   fs.writeFileSync(path.join(healDir, 'runner.js'), '// runner\n');
   fs.writeFileSync(path.join(healDir, 'scheduler.js'), '// scheduler\n');
+  fs.writeFileSync(path.join(healDir, 'status.js'), '// status');
+  for (const name of ['desktop-injector.js', 'wrapper-runtime.js', 'ccu-update.js']) {
+    fs.writeFileSync(path.join(root, 'runtime', name), '// fixture');
+  }
   return healDir;
 }
 
@@ -106,6 +110,8 @@ test('collectHealStatus reports nothing registered when plist, runtime, lock, an
 
   const text = formatHealStatus(status);
   assert.match(text, /not registered/);
+  assert.match(text, /Hint: .*--enable-heal-only.*--disable-heal/);
+  assert.doesNotMatch(text, /appear twice/);
   assert.match(text, /Loaded in launchctl: no/);
   assert.match(text, /Claude running: no/);
 });
@@ -168,6 +174,11 @@ test('collectHealStatus reports registered and healthy LaunchAgent with log tail
 
   const text = formatHealStatus(status);
   assert.match(text, /Loaded in launchctl: yes/);
+  assert.match(text, /Runtime files complete: yes .*Plist script exists: yes/);
+  assert.equal(status.log.duplicateLinesPossible, true);
+  assert.match(text, /appear twice/);
+  assert.equal(text.match(/Hint:/g).length, 1);
+  assert.match(text, /Hint: .*--disable-heal.*--enable-heal-only/);
   assert.match(text, /RunAtLoad: true/);
   assert.match(text, /StartInterval: 1800/);
   assert.match(text, /WatchPaths: \/Applications/);
@@ -317,6 +328,8 @@ test('parsePlistXml and extractPatchVersion round-trip generated values', () => 
     '/tmp/My App/runtime/desktop-injector.js',
     '--heal',
   ]);
+  assert.equal(parsed.standardOutPath, '/tmp/My App/logs/heal&1.log');
+  assert.equal(parsed.standardErrorPath, parsed.standardOutPath);
   assert.equal(parsed.runAtLoad, true);
   assert.equal(parsed.startInterval, 1800);
   assert.deepEqual(parsed.watchPaths, ['/Applications']);
@@ -339,4 +352,33 @@ test('generated LaunchAgent plist passes plutil -lint on darwin', { skip: proces
   fs.writeFileSync(plistFile, plan.plist, 'utf8');
   const lint = spawnSync('plutil', ['-lint', plistFile], { encoding: 'utf8' });
   assert.equal(lint.status, 0, lint.stderr || lint.stdout);
+});
+
+test('preview needs no status object', () => {
+  const plan = buildHealRegistrationPlan({ platform: 'darwin', sourceDir: path.dirname(__dirname) });
+  assert.doesNotThrow(() => formatHealRegistrationPreview(plan));
+});
+
+test('status distinguishes missing runtime files from a missing plist target and ignores stdout alone', t => {
+  const homedir = tempDir(t);
+  const root = path.join(homedir, 'ccu');
+  const heal = seedHealRuntime(root);
+  const plist = launchAgentPath(homedir);
+  const target = path.join(homedir, 'other.js');
+  fs.mkdirSync(path.dirname(plist), { recursive: true });
+  const xml = buildLaunchAgentPlist({
+    programArguments: [process.execPath, target, '--heal'],
+    logPath: path.join(root, 'logs', 'heal.log'),
+  });
+  fs.writeFileSync(plist, xml.replace(/(<key>StandardErrorPath<\/key>\s*<string>)[^<]+/, '$1/tmp/other'));
+  const read = () => formatHealStatus(collectHealStatus({
+    platform: 'darwin', root, homedir, locate: () => null,
+    isClaudeRunning: () => false, execImpl: createFakeExec(),
+  }));
+  assert.match(read(), /ERROR: Runtime files complete: yes .*Plist script exists: no/);
+  assert.doesNotMatch(read(), /appear twice/);
+  fs.writeFileSync(target, '// fixture');
+  assert.doesNotMatch(read(), /appear twice/);
+  fs.unlinkSync(path.join(heal, 'status.js'));
+  assert.match(read(), /ERROR: Runtime files complete: no .*status.js.*Plist script exists: yes/);
 });

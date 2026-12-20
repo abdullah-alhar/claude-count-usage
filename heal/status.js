@@ -16,8 +16,14 @@ const {
   launchAgentPath,
 } = require('./scheduler.js');
 
-const HEAL_MODULE_FILES = ['check.js', 'runner.js', 'scheduler.js'];
+const HEAL_MODULE_FILES = ['check.js', 'runner.js', 'scheduler.js', 'status.js'];
 const RUNTIME_EXTRA_FILES = ['desktop-injector.js', 'wrapper-runtime.js', 'ccu-update.js'];
+
+const RUNTIME_FILES = [...RUNTIME_EXTRA_FILES, ...HEAL_MODULE_FILES.map(name => path.join('heal', name))];
+
+function isFile(file, fsImpl) {
+  try { return !!file && fsImpl.statSync(file).isFile(); } catch { return false; }
+}
 
 function unescapeXml(value) {
   return String(value || '')
@@ -63,6 +69,8 @@ function parsePlistXml(xml) {
     startInterval: readInteger('StartInterval'),
     throttleInterval: readInteger('ThrottleInterval'),
     watchPaths: readStrings(readKeyRaw('WatchPaths')),
+    standardOutPath: readStrings(readKeyRaw('StandardOutPath'))[0] || null,
+    standardErrorPath: readStrings(readKeyRaw('StandardErrorPath'))[0] || null,
   };
 }
 
@@ -131,11 +139,12 @@ function collectHealStatus({
 
   const runtimeRoot = path.join(root, 'runtime');
   const healDir = path.join(runtimeRoot, 'heal');
+  const missingRuntimeFiles = RUNTIME_FILES.filter(name => !isFile(path.join(runtimeRoot, name), fsImpl));
   const healFiles = {};
   let installedPatchVersion = null;
   for (const name of HEAL_MODULE_FILES) {
     const full = path.join(healDir, name);
-    const present = fsImpl.existsSync(full);
+    const present = !missingRuntimeFiles.includes(path.join('heal', name));
     healFiles[name] = present;
     if (present && name === 'check.js') {
       try {
@@ -211,9 +220,21 @@ function collectHealStatus({
       startInterval: parsed ? parsed.startInterval : null,
       watchPaths: parsed ? parsed.watchPaths : [],
       programArguments: parsed ? parsed.programArguments : [],
+      scriptExists: isFile(parsed?.programArguments[1], fsImpl),
+      standardOutPath: parsed ? parsed.standardOutPath : null,
+      standardErrorPath: parsed ? parsed.standardErrorPath : null,
       node: nodeInfo,
     };
   }
+
+  const logDupRisk = Boolean(
+    launchAgent &&
+    launchAgent.plistExists && launchAgent.scriptExists && !missingRuntimeFiles.length &&
+    // Only static verification failures go to both notifyLogger and console.error.
+    launchAgent.standardErrorPath === logPath &&
+    launchAgent.programArguments.includes('--heal') &&
+    !launchAgent.programArguments.includes('--dry-run')
+  );
 
   return {
     platform,
@@ -222,6 +243,7 @@ function collectHealStatus({
     patchDetails: patch.details,
     claudeRunning,
     launchAgent,
+    missingRuntimeFiles,
     healFiles: {
       dir: healDir,
       files: healFiles,
@@ -235,6 +257,7 @@ function collectHealStatus({
       path: logPath,
       lines: logLines,
       lastExitCode,
+      duplicateLinesPossible: logDupRisk,
     },
   };
 }
@@ -266,6 +289,11 @@ function formatHealStatus(status) {
   }
 
   lines.push('');
+  const missing = status.missingRuntimeFiles;
+  const agent = status.launchAgent;
+  const script = agent?.plistExists ? (agent.scriptExists ? 'yes' : 'no') : 'n/a';
+  const error = missing.length || script === 'no' ? 'ERROR: ' : '';
+  lines.push(`${error}Runtime files complete: ${missing.length ? 'no (missing: ' + missing.join(', ') + ')' : 'yes'} | Plist script exists: ${script}`);
   lines.push(`Heal files (${status.healFiles.dir}):`);
   for (const name of HEAL_MODULE_FILES) {
     lines.push(`  ${name}: ${status.healFiles.files[name] ? 'present' : 'missing'}`);
@@ -287,6 +315,17 @@ function formatHealStatus(status) {
     for (const line of status.log.lines) lines.push(`  ${line}`);
   } else {
     lines.push('Last lines of heal.log: (empty or absent)');
+  }
+
+  if (status.log.duplicateLinesPossible) {
+    lines.push('Warning: LaunchAgent stderr and healLogger both write macOS static verification failures to heal.log. Those messages may appear twice.');
+  }
+
+  if (status.platform === 'darwin' && status.launchAgent) {
+    lines.push('');
+    lines.push(status.launchAgent.plistExists
+      ? 'Hint: disable with `node desktop-injector.js --disable-heal [--print-only]` (re-register: `--enable-heal-only`).'
+      : 'Hint: enable with `node desktop-injector.js --enable-heal-only [--print-only]` (disable: `--disable-heal`).');
   }
 
   return lines.join('\n');
@@ -317,26 +356,13 @@ function buildHealRegistrationPlan({
   homedir = os.homedir(),
   label = LAUNCH_AGENT_LABEL,
   taskName = WIN_TASK_NAME,
-  fsImpl = defaultFs,
 } = {}) {
   const destRuntime = path.join(root, 'runtime');
   const scriptPath = path.join(destRuntime, 'desktop-injector.js');
   const logPath = path.join(root, 'logs', 'heal.log');
-  const filesToCopy = [];
-
-  for (const name of RUNTIME_EXTRA_FILES) {
-    const src = path.join(sourceDir, name);
-    if (name === 'desktop-injector.js' || fsImpl.existsSync(src)) {
-      filesToCopy.push({ from: src, to: path.join(destRuntime, name) });
-    }
-  }
-  for (const name of HEAL_MODULE_FILES) {
-    filesToCopy.push({ from: path.join(sourceDir, 'heal', name), to: path.join(destRuntime, 'heal', name) });
-  }
-  const statusSrc = path.join(sourceDir, 'heal', 'status.js');
-  if (fsImpl.existsSync(statusSrc)) {
-    filesToCopy.push({ from: statusSrc, to: path.join(destRuntime, 'heal', 'status.js') });
-  }
+  const filesToCopy = RUNTIME_FILES.map(name => ({
+    from: path.join(sourceDir, name), to: path.join(destRuntime, name),
+  }));
 
   const validation = validateLaunchAgentPaths({ nodePath, scriptPath, runtimeRoot: destRuntime });
   if (!validation.ok) {
@@ -404,6 +430,7 @@ if (typeof module !== 'undefined' && module.exports) {
     HEAL_MODULE_FILES,
     parsePlistXml,
     extractPatchVersion,
+    isExecutableFile,
     parseLastExitCode,
     collectHealStatus,
     formatHealStatus,
