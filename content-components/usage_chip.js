@@ -1,14 +1,32 @@
 'use strict';
 
-// Pure severity classifier for v2 usage meters (fixed thresholds: 70% warning, 90% critical).
+// Single source of truth for v2 usage severity and alert thresholds.
 // Legacy getSeverityColor() in content_utils.js remains untouched because it reads CONFIG and returns hex.
+const SEVERITY_THRESHOLDS = { warning: 70, critical: 90 };
+
 function getSeverity(pct) {
 	if (pct == null || typeof pct === 'boolean') return 'normal';
 	const n = Number(pct);
 	if (!Number.isFinite(n)) return 'normal';
-	if (n >= 90) return 'critical';
-	if (n >= 70) return 'warning';
+	if (n >= SEVERITY_THRESHOLDS.critical) return 'critical';
+	if (n >= SEVERITY_THRESHOLDS.warning) return 'warning';
 	return 'normal';
+}
+
+function getUsageWarning(meter, label) {
+	if (!meter?.visible) return null;
+	const level = getSeverity(meter.percent);
+	if (level === 'normal') return null;
+	const threshold = SEVERITY_THRESHOLDS[level];
+	return `${label} usage reached ${threshold}%`;
+}
+
+function formatUsageWarnings(meters, warnEnabled) {
+	if (!warnEnabled) return '';
+	return meters.flatMap((meter, i) => {
+		const msg = getUsageWarning(meter, i ? 'Weekly' : 'Session');
+		return msg ? [msg] : [];
+	}).join(' · ');
 }
 
 // Static handoff markup only. Account data is assigned through DOM properties.
@@ -39,7 +57,7 @@ ${gear}</div>`;
 <div><div class="sec" style="margin-bottom:8px">SHOW</div><div style="background:#1E1E23;border-radius:12px">
 <div class="li"><span>Session (5h)</span><button role="switch" aria-checked="true" class="sw" aria-label="Session"><span></span></button></div><div class="li"><span>Weekly</span><button role="switch" aria-checked="true" class="sw" aria-label="Weekly"><span></span></button></div><div class="li"><span>PEAK badge</span><button role="switch" aria-checked="true" class="sw" aria-label="Peak"><span></span></button></div><div class="li" style="border:none"><span>Extra usage</span><button role="switch" aria-checked="false" class="sw off" aria-label="Extra"><span></span></button></div></div></div>
 <div><div class="sec" style="margin-bottom:8px">ALERTS</div><div style="background:#1E1E23;border-radius:12px">
-<div class="li"><span>Warn at 80% and 95%</span><button role="switch" aria-checked="true" class="sw" aria-label="Warn"><span></span></button></div><div class="li" style="border:none"><span>Notify when a limit resets</span><button role="switch" aria-checked="true" class="sw" aria-label="Reset"><span></span></button></div></div></div>
+<div class="li"><span>Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%</span><button role="switch" aria-checked="true" class="sw" aria-label="Warn"><span></span></button></div><div class="li" style="border:none"><span>Notify when a limit resets</span><button role="switch" aria-checked="true" class="sw" aria-label="Reset"><span></span></button></div></div></div>
 <button class="btn" style="align-self:flex-start;color:#B4B4BC">Advanced: logs, diagnostics &#9656;</button>
 </div>
 <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-top:1px solid #2C2C32"><button class="btn">Check for updates</button><button class="btn" style="background:#ECECEE;color:#141416;font-weight:600;border:none">Done</button></div>
@@ -514,11 +532,7 @@ class UsageChip {
 			this.lastKey = key;
 			this.lastView = this.view;
 		}
-		const warnings = meters.flatMap((meter, i) => {
-			if (!this.ui.state.warn || !meter.visible || meter.percent < 80) return [];
-			return [(i ? 'Weekly' : 'Session') + (meter.percent >= 95 ? ' usage reached 95%' : ' usage reached 80%')];
-		});
-		const warning = warnings.join(' · ');
+		const warning = formatUsageWarnings(meters, this.ui.state.warn);
 		if (warning !== this.warning) {
 			this.warning = warning;
 			this.status.textContent = warning;
@@ -756,7 +770,10 @@ class UsageChip {
 
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		SEVERITY_THRESHOLDS,
 		getSeverity,
+		getUsageWarning,
+		formatUsageWarnings,
 		CounterView,
 		resolveHeaderSlot,
 		collectHeaderObstacles,
