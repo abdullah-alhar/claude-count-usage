@@ -23,8 +23,9 @@ function tempDir(t) {
 
 test('installer discards a corrupted download before extraction', t => {
   const dir = tempDir(t);
-  const tmp = path.join(dir, 'downloads');
-  fs.mkdirSync(tmp);
+  const home = path.join(fs.realpathSync(dir), 'home');
+  const tmp = path.join(home, 'downloads');
+  fs.mkdirSync(tmp, { recursive: true });
   if (process.platform === 'win32') {
     // Replace only the transport. cmd and PowerShell execute the release hash check.
     const script = fs.readFileSync('install.bat', 'utf8');
@@ -33,18 +34,37 @@ test('installer discards a corrupted download before extraction', t => {
     fs.writeFileSync(path.join(dir, 'install.bat'), script.replace(download,
       "[IO.File]::WriteAllText($env:ZIP_PATH, 'damaged')"));
     const result = spawnSync('cmd.exe', ['/d', '/c', 'install.bat'], { cwd: dir, encoding: 'utf8',
-      env: { ...process.env, TEMP: tmp } });
+      env: { ...process.env, HOME: home, USERPROFILE: home, TEMP: tmp, TMP: tmp } });
     assert.equal(result.status, 1);
     assert.match(result.stdout, /SHA-256 verification failed/);
     for (const folder of fs.readdirSync(tmp)) assert.deepEqual(fs.readdirSync(path.join(tmp, folder)), []);
     return;
   }
-  fs.writeFileSync(path.join(dir, 'curl'), '#!/bin/sh\nfor last do :; done\nprintf damaged > "$last"\n', { mode: 0o700 });
-  const result = spawnSync('bash', ['install.command'], { encoding: 'utf8',
-    env: { ...process.env, TMPDIR: tmp, PATH: dir + path.delimiter + process.env.PATH } });
+  const env = { HOME: home, TMPDIR: tmp, PATH: [home, path.dirname(process.execPath), '/usr/bin', '/bin'].join(':') };
+  for (const key of ['CONFIG_HOME', 'CACHE_HOME', 'DATA_HOME', 'STATE_HOME', 'RUNTIME_DIR']) {
+    const folder = path.join(home, key.toLowerCase());
+    fs.mkdirSync(folder, { mode: 0o700 });
+    env['XDG_' + key] = folder;
+  }
+  fs.copyFileSync('install.command', path.join(home, 'install.command'));
+  // Record the actual destination before the installer's EXIT trap removes it.
+  fs.writeFileSync(path.join(home, 'curl'), `#!/bin/sh
+for last do :; done
+cd "$(dirname "$last")" || exit 1
+case "$(pwd -P)" in
+  "$HOME"/downloads/ccu-dl.*) ;;
+  *) exit 1 ;;
+esac
+printf '%s' "$last" > "$HOME/destination"
+printf damaged > "$last"
+`, { mode: 0o700 });
+  const result = spawnSync('/bin/bash', ['install.command'], { cwd: home, encoding: 'utf8', env });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /SHA-256 mismatch/);
   assert.deepEqual(fs.readdirSync(tmp), []);
+  const destination = fs.readFileSync(path.join(home, 'destination'), 'utf8');
+  assert.match(path.relative(home, destination), /^downloads\/ccu-dl\.[^/]+\/repo\.zip$/);
+  assert.deepEqual(fs.readdirSync(dir), ['home']);
 });
 
 test('unsigned, incorrectly signed and unpinned updates preserve the installation', async t => {
