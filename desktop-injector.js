@@ -2135,11 +2135,42 @@ function resolveHealOverrides({
     };
   }
 
+  const rawRuntimeDir = env && typeof env.CCU_RUNTIME_DIR === 'string' ? env.CCU_RUNTIME_DIR.trim() : '';
+  let runtimeDir = null;
+  if (!rawRuntimeDir) {
+    if (!allowReal) {
+      return {
+        ok: false,
+        enabled: true,
+        appPath: resolvedAppPath,
+        error: 'Refusing to run --heal --app-path without CCU_RUNTIME_DIR. Set CCU_RUNTIME_DIR to an isolated temporary folder, or pass --i-know-this-is-real to override.',
+      };
+    }
+  } else {
+    const resolvedRuntimeDir = path.resolve(rawRuntimeDir);
+    const canonicalRuntimeDir = safeRealpath(resolvedRuntimeDir, realpath);
+    const realRuntimeDir = path.resolve(path.join(homedir, 'Library', 'Application Support', 'ClaudeCountUsage'));
+    const forbiddenRuntime = new Set([
+      realRuntimeDir.toLowerCase(),
+      safeRealpath(realRuntimeDir, realpath).toLowerCase(),
+    ]);
+    const isRealRuntime = forbiddenRuntime.has(resolvedRuntimeDir.toLowerCase()) || forbiddenRuntime.has(canonicalRuntimeDir.toLowerCase());
+    if (isRealRuntime && !allowReal) {
+      return {
+        ok: false,
+        enabled: true,
+        appPath: resolvedAppPath,
+        error: `Refusing to run --heal --app-path with CCU_RUNTIME_DIR pointing to real ClaudeCountUsage (${resolvedRuntimeDir}). Pass --i-know-this-is-real to override.`,
+      };
+    }
+    runtimeDir = resolvedRuntimeDir;
+  }
+
   return {
     ok: true,
     enabled: true,
     appPath: resolvedAppPath,
-    runtimeDir: env && env.CCU_RUNTIME_DIR ? path.resolve(env.CCU_RUNTIME_DIR) : null,
+    runtimeDir,
     assumeNotRunning: !!(env && env.CCU_ASSUME_NOT_RUNNING === '1'),
     forceVerifyFail: env && env.CCU_FORCE_VERIFY_FAIL ? String(env.CCU_FORCE_VERIFY_FAIL).trim() : null,
   };
