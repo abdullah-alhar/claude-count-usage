@@ -6,7 +6,12 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const { getSeverity } = require('../content-components/usage_chip.js');
+const {
+  SEVERITY_THRESHOLDS,
+  getSeverity,
+  getUsageWarning,
+  formatUsageWarnings,
+} = require('../content-components/usage_chip.js');
 
 // Minimal DOM shim supporting the exact markup and operations used by CounterView.strip().
 function createFakeDocument() {
@@ -208,4 +213,54 @@ test('reference HTML and usage_chip.js share exact severity color tokens', () =>
       assert.ok(html.includes(rule), `reference/${file} missing rule: ${rule}`);
     }
   }
+});
+
+test('alert level matches severity level across all unified thresholds', () => {
+  const cases = [
+    [0, 'normal', null],
+    [69.9, 'normal', null],
+    [70, 'warning', `Session usage reached ${SEVERITY_THRESHOLDS.warning}%`],
+    [79, 'warning', `Session usage reached ${SEVERITY_THRESHOLDS.warning}%`],
+    [80, 'warning', `Session usage reached ${SEVERITY_THRESHOLDS.warning}%`],
+    [89.9, 'warning', `Session usage reached ${SEVERITY_THRESHOLDS.warning}%`],
+    [90, 'critical', `Session usage reached ${SEVERITY_THRESHOLDS.critical}%`],
+    [94, 'critical', `Session usage reached ${SEVERITY_THRESHOLDS.critical}%`],
+    [95, 'critical', `Session usage reached ${SEVERITY_THRESHOLDS.critical}%`],
+    [100, 'critical', `Session usage reached ${SEVERITY_THRESHOLDS.critical}%`],
+    [null, 'normal', null],
+  ];
+
+  for (const [percent, expectedLevel, expectedMsg] of cases) {
+    assert.equal(getSeverity(percent), expectedLevel, `severity(${String(percent)})`);
+    assert.equal(getUsageWarning({ visible: true, percent }, 'Session'), expectedMsg, `warning(${String(percent)})`);
+  }
+
+  // Hidden meters and disabled warn toggle emit no alert text.
+  assert.equal(getUsageWarning({ visible: false, percent: 95 }, 'Weekly'), null);
+  assert.equal(formatUsageWarnings([
+    { visible: true, percent: 70 },
+    { visible: true, percent: 90 },
+  ], true), `Session usage reached ${SEVERITY_THRESHOLDS.warning}% · Weekly usage reached ${SEVERITY_THRESHOLDS.critical}%`);
+  assert.equal(formatUsageWarnings([
+    { visible: true, percent: 95 },
+    { visible: true, percent: 95 },
+  ], false), '');
+});
+
+test('settings text is derived from SEVERITY_THRESHOLDS and matches reference/settings.html', () => {
+  assert.deepEqual(SEVERITY_THRESHOLDS, { warning: 70, critical: 90 });
+  const expectedText = `Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%`;
+
+  const CounterView = loadCounterView();
+  const settingsNode = CounterView.settings();
+  assert.ok(settingsNode.textContent.includes(expectedText), `CounterView.settings() missing "${expectedText}"`);
+
+  const chipSrc = fs.readFileSync(path.join(__dirname, '../content-components/usage_chip.js'), 'utf8');
+  assert.ok(chipSrc.includes('Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%'));
+  assert.ok(!chipSrc.includes('80%'), 'usage_chip.js must not contain stale 80% threshold');
+  assert.ok(!chipSrc.includes('95%'), 'usage_chip.js must not contain stale 95% threshold');
+
+  const refSettings = fs.readFileSync(path.join(__dirname, '../reference/settings.html'), 'utf8');
+  assert.ok(refSettings.includes(expectedText), `reference/settings.html missing "${expectedText}"`);
+  assert.ok(!refSettings.includes('Warn at 80% and 95%'));
 });
