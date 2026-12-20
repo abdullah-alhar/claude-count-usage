@@ -9,6 +9,7 @@ Two sections apply: workflow rules (how to work) and v2 implementation rules (ho
 5. Do not guess facts about Claude Desktop or Electron internals. If unsure, add a diagnostic log line or a doctor-style check instead of assuming.
 6. Match the existing code style. Add no new dependencies without asking. Exception: playwright, pixelmatch and pngjs as devDependencies are pre-approved, because the v2 'Verify before saying done' section requires them.
 7. Verify before reporting: run `node --check` on every `.js` file and the tests in `tests/` (use the script in `package.json` if one exists). For UI changes, include before/after screenshots. For installer changes, state which OS/arch you could not test. For any branch that changes UI, also run the reference visual-diff checks from the v2 section and put the pass/fail numbers in the report.
+   npm test must not read or write the real HOME; tests that run installer scripts must use a temp HOME.
 8. Small commits with conventional messages (`fix:`, `feat:`, `chore:`, `docs:`).
 9. At the end of every task, write `docs/reports/<branch-name>.md` and print the same text in chat, with these sections: Branch, Summary, Files changed, How verified, Not verified, Risks, Noticed but not touched, Suggested next step. The user will paste it to the reviewer.
 10. If a task prompt conflicts with these rules, stop and ask.
