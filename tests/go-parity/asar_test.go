@@ -75,20 +75,8 @@ func TestNodeParity(t *testing.T) {
 	for i, c := range cases {
 		inputs[i] = c.raw
 	}
-	data, err := json.Marshal(inputs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("node", "reference.js")
-	cmd.Stdin = bytes.NewReader(data)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Node reference failed: %v %s", err, out)
-	}
 	var refs []observation
-	if err := json.Unmarshal(out, &refs); err != nil {
-		t.Fatal(err)
-	}
+	nodeReference(t, "headers", inputs, &refs)
 	if len(refs) != len(cases) {
 		t.Fatalf("expected %d observations, got %d", len(cases), len(refs))
 	}
@@ -105,5 +93,24 @@ func TestNodeParity(t *testing.T) {
 				t.Fatalf("Go=%+v Node=%+v", got, want)
 			}
 		})
+	}
+}
+
+func nodeReference(t *testing.T, mode string, inputs, result any) {
+	t.Helper()
+	data, err := json.Marshal(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "reference.js", mode)
+	home := t.TempDir()
+	cmd.Env = append(cmd.Environ(), "HOME="+home, "TMPDIR="+home, "USERPROFILE="+home, "TEMP="+home, "TMP="+home)
+	cmd.Stdin = bytes.NewReader(data)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Node reference failed: %v %s", err, out)
+	}
+	if err := json.Unmarshal(out, result); err != nil {
+		t.Fatal(err)
 	}
 }
