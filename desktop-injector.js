@@ -670,9 +670,31 @@ function sleepSync(ms) {
   }
 }
 
-function isClaudeRunning() {
-  if (os.platform() === 'darwin') {
-    return spawnSync('pgrep', ['-x', 'Claude'], { stdio: 'ignore' }).status === 0;
+class ClaudeRunningError extends Error {
+  constructor(message = 'Claude Desktop is running; aborting heal without making changes.') {
+    super(message);
+    this.name = 'ClaudeRunningError';
+    this.exitCode = 75;
+  }
+}
+
+function isClaudeRunning({ platform = os.platform(), run = spawnSync } = {}) {
+  if (platform === 'darwin') {
+    return run('pgrep', ['-x', 'Claude'], { stdio: 'ignore' }).status === 0;
+  }
+  if (platform === 'win32') {
+    try {
+      const result = run('tasklist', ['/FI', 'IMAGENAME eq Claude.exe', '/FO', 'CSV', '/NH'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      if (!result || result.status !== 0) return false;
+      const out = String(result.stdout || '');
+      if (/INFO:\s*No tasks/i.test(out)) return false;
+      return out.toLowerCase().includes('"claude.exe"');
+    } catch {
+      return false;
+    }
   }
   return false;
 }
@@ -715,12 +737,19 @@ function closeRunningClaude() {
   waitForClaudeToExit(5000);
 }
 
-function safeReplaceAsar(tempAsarPath, asarPath) {
-  closeRunningClaude();
+function safeReplaceAsar(tempAsarPath, asarPath, options = {}) {
+  const healMode = !!options.healMode;
+  const checkRunning = options.isClaudeRunning || isClaudeRunning;
+  if (healMode) {
+    if (checkRunning()) throw new ClaudeRunningError();
+  } else {
+    closeRunningClaude();
+  }
   let attempts = 0;
   const maxAttempts = 6;
   while (true) {
     try {
+      if (healMode && checkRunning()) throw new ClaudeRunningError();
       if (os.platform() === 'win32' && fs.existsSync(asarPath)) {
         const oldTemp = asarPath + '.old-' + Date.now();
         try {
@@ -733,8 +762,10 @@ function safeReplaceAsar(tempAsarPath, asarPath) {
       fs.renameSync(tempAsarPath, asarPath);
       return;
     } catch (err) {
+      if (err instanceof ClaudeRunningError) throw err;
       attempts++;
       if (attempts >= maxAttempts) {
+        if (healMode && checkRunning()) throw new ClaudeRunningError();
         try {
           fs.copyFileSync(tempAsarPath, asarPath);
           try { fs.unlinkSync(tempAsarPath); } catch {}
@@ -746,7 +777,11 @@ function safeReplaceAsar(tempAsarPath, asarPath) {
           throw err;
         }
       }
-      closeRunningClaude();
+      if (healMode) {
+        if (checkRunning()) throw new ClaudeRunningError();
+      } else {
+        closeRunningClaude();
+      }
       const delay = attempts * 300;
       try {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
@@ -767,7 +802,7 @@ function asarBackupPath(asarPath) {
   return asarPath + '.bak';
 }
 
-async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
+async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}, options = {}) {
   if (!fs.existsSync(asarPath)) throw new Error(`No app.asar at ${asarPath}`);
   if (!fs.existsSync(extensionDir)) throw new Error(`Extension dir not found at ${extensionDir}`);
 
@@ -1021,8 +1056,11 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}) {
 
   // Replace asar safely
   try {
+    if (options.healMode && (options.isClaudeRunning || isClaudeRunning)()) {
+      throw new ClaudeRunningError();
+    }
     if (os.platform() === 'darwin') fs.renameSync(tempAsarPath, asarPath);
-    else safeReplaceAsar(tempAsarPath, asarPath);
+    else safeReplaceAsar(tempAsarPath, asarPath, options);
     console.log('Patched app.asar successfully.');
   } finally {
     if (fs.existsSync(tempAsarPath)) {
@@ -1282,8 +1320,10 @@ function computeAsarHeaderHash(asarPath) {
 // We also flip the Electron fuses for double protection.
 // This is zero-dependency — no resedit or PE parser needed.
 
-function updateWindowsExeIntegrity(appPath, asarPath) {
+function updateWindowsExeIntegrity(appPath, asarPath, options = {}) {
   if (os.platform() !== 'win32') return;
+  const healMode = !!options.healMode;
+  const checkRunning = options.isClaudeRunning || isClaudeRunning;
 
   const newHash = computeAsarHeaderHash(asarPath);
   let oldHash = null;
@@ -1408,16 +1448,22 @@ function updateWindowsExeIntegrity(appPath, asarPath) {
     let attempts = 0;
     while (true) {
       try {
+        if (healMode && checkRunning()) throw new ClaudeRunningError();
         fs.writeFileSync(exePath, exeBuf);
         console.log('  Updated ASAR integrity in exe successfully.');
         break;
       } catch (err) {
+        if (err instanceof ClaudeRunningError) throw err;
         attempts++;
         if (attempts >= 4) {
           console.warn(`  Warning: Could not write updated integrity to ${path.basename(exePath)} (${err.message}). Continuing...`);
           break;
         }
-        closeRunningClaude();
+        if (healMode) {
+          if (checkRunning()) throw new ClaudeRunningError();
+        } else {
+          closeRunningClaude();
+        }
         const end = Date.now() + 300;
         while (Date.now() < end) {}
       }
@@ -1899,10 +1945,13 @@ function saveCrashEvidence(appPath, selfTestResult) {
   return evidencePath;
 }
 
-async function installMacDesktop(extensionDir) {
+async function installMacDesktop(extensionDir, options = {}) {
+  const healMode = !!options.healMode;
+  const checkRunning = options.isClaudeRunning || isClaudeRunning;
+  if (healMode && checkRunning()) throw new ClaudeRunningError();
   // Local-testing installers (install-v2) patch whatever Claude Desktop is already installed:
   // no release feed lookup, no download, no version comparison.
-  const skipVersionCheck = process.env.CCU_SKIP_VERSION_CHECK === '1';
+  const skipVersionCheck = process.env.CCU_SKIP_VERSION_CHECK === '1' || healMode;
   let appPath = MAC_APP_PATHS.find(p => fs.existsSync(p));
   if (!appPath) {
     if (skipVersionCheck) {
@@ -1950,12 +1999,15 @@ async function installMacDesktop(extensionDir) {
       signMacNative(candidate);
     }
     if (!isAsarPatched(asar)) throw new Error('Tracker bootstrap verification failed.');
-    // The candidate was patched as a copy, so Claude may stay open while that happens. It must be
-    // fully closed only now, before the real bundle is swapped. closeRunningClaude() escalates from
-    // SIGTERM to SIGKILL and waits for the main process and its helpers to exit.
-    closeRunningClaude();
-    if (isClaudeRunning()) {
-      throw new Error('Claude Desktop is still running after a force quit. Quit it manually and run the installer again.');
+    // The candidate was patched as a copy, so Claude may stay open while that happens. In interactive
+    // mode it is closed before swapping. In healMode we NEVER kill Claude — we check and abort with 75.
+    if (healMode) {
+      if (checkRunning()) throw new ClaudeRunningError();
+    } else {
+      closeRunningClaude();
+      if (checkRunning()) {
+        throw new Error('Claude Desktop is still running after a force quit. Quit it manually and run the installer again.');
+      }
     }
     if ((exists && macVersion(appPath) !== version) || exists !== fs.existsSync(appPath)) {
       throw new Error('Claude Desktop changed during installation; run the installer again.');
@@ -2035,12 +2087,18 @@ function enableHealScheduler(sourceDir) {
 }
 
 async function cmdInstall(extensionDir, options = {}) {
+  const healMode = !!options.healMode;
+  const checkRunning = options.isClaudeRunning || isClaudeRunning;
   if (os.platform() === 'darwin') {
-    await installMacDesktop(extensionDir);
+    await installMacDesktop(extensionDir, options);
     if (options.withHeal) enableHealScheduler(__dirname);
     return;
   }
-  closeRunningClaude();
+  if (healMode) {
+    if (checkRunning()) throw new ClaudeRunningError();
+  } else {
+    closeRunningClaude();
+  }
   let install = locateClaude();
 
   if (install && install.platform === 'win32' && install.protected) {
@@ -2082,14 +2140,14 @@ async function cmdInstall(extensionDir, options = {}) {
   }
 
   console.log(`Patching ${install.asarPath} ...`);
-  const patchResult = await patchAsar(install.asarPath, extensionDir);
+  const patchResult = await patchAsar(install.asarPath, extensionDir, () => {}, options);
   installUserRuntime(extensionDir);
   clearServiceWorkerCache();
 
 
   if (install.platform === 'win32') {
-    if (!patchResult.alreadyPatched) updateWindowsExeIntegrity(install.appPath, install.asarPath);
-    setupWindowsShortcuts(install.appPath);
+    if (!patchResult.alreadyPatched) updateWindowsExeIntegrity(install.appPath, install.asarPath, options);
+    if (!healMode) setupWindowsShortcuts(install.appPath);
   }
 
   if (!isAsarPatched(install.asarPath)) {
@@ -2357,7 +2415,7 @@ if (require.main === module) {
           const prevSkip = process.env.CCU_SKIP_VERSION_CHECK;
           process.env.CCU_SKIP_VERSION_CHECK = '1';
           try {
-            await cmdInstall(healExtDir, { withHeal: false, quiet: true });
+            await cmdInstall(healExtDir, { withHeal: false, quiet: true, healMode: true, isClaudeRunning });
           } finally {
             if (prevSkip === undefined) delete process.env.CCU_SKIP_VERSION_CHECK;
             else process.env.CCU_SKIP_VERSION_CHECK = prevSkip;
@@ -2462,5 +2520,7 @@ module.exports = {
   MARKER_FILENAME,
   computeAsarHeaderHash,
   checkPatch,
-  resolveClaudeInstall
+  resolveClaudeInstall,
+  isClaudeRunning,
+  ClaudeRunningError
 };

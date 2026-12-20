@@ -433,3 +433,78 @@ test('createHealLogger rotates heal.log at size limit', t => {
   assert.ok(fs.statSync(logPath).size <= 120);
   assert.ok(LOG_MAX_BYTES >= 200 * 1024);
 });
+
+test('isClaudeRunning parses Windows tasklist CSV output with injectable exec', () => {
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    run: () => ({ status: 0, stdout: '"Claude.exe","12345","Console","1","100,000 K"\r\n' }),
+  }), true);
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    run: () => ({ status: 0, stdout: 'INFO: No tasks are running which match the specified criteria.\r\n' }),
+  }), false);
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    run: () => { throw new Error('spawn failed'); },
+  }), false);
+});
+
+test('healMode never kills Claude and aborts with exit 75 if Claude starts before swap', async t => {
+  const dir = tempDir(t);
+  const fakeHome = path.join(dir, 'home');
+  fs.mkdirSync(fakeHome, { recursive: true });
+  t.mock.method(os, 'homedir', () => fakeHome);
+  t.mock.method(console, 'log', () => {});
+
+  const asarPath = buildFixtureAsar(path.join(dir, 'resources', 'app.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
+    'index.js': 'console.log("orig");\n',
+  });
+  const extDir = makeFakeExtensionDir(dir, '2.0.1');
+  const origBytes = fs.readFileSync(asarPath);
+
+  // 1. Running at start -> runHeal returns 75, file untouched
+  const rStart = await runHeal({
+    root: path.join(dir, 'h1'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath }),
+    isClaudeRunning: () => true,
+    installFn: async () => { throw new Error('must not be called'); },
+  });
+  assert.equal(rStart.exitCode, EXIT_RETRY_LATER);
+  assert.deepEqual(fs.readFileSync(asarPath), origBytes);
+
+  // 2. Starts running between first check and replace/swap -> ClaudeRunningError (75), file untouched
+  let checks = 0;
+  const rMid = await runHeal({
+    root: path.join(dir, 'h2'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath }),
+    isClaudeRunning: () => (++checks >= 2),
+    installFn: async (inst) => {
+      await injector.patchAsar(inst.asarPath, extDir, () => {}, {
+        healMode: true,
+        isClaudeRunning: () => (++checks >= 2),
+      });
+    },
+  });
+  assert.equal(rMid.exitCode, EXIT_RETRY_LATER);
+  assert.equal(rMid.action, 'deferred');
+  assert.deepEqual(fs.readFileSync(asarPath), origBytes);
+
+  // 3. Not running throughout -> proceeds and patches
+  const rOk = await runHeal({
+    root: path.join(dir, 'h3'),
+    expectedPayloadVersion: '2.0.1',
+    locate: () => ({ appPath: dir, asarPath }),
+    isClaudeRunning: () => false,
+    installFn: async (inst) => {
+      await injector.patchAsar(inst.asarPath, extDir, () => {}, {
+        healMode: true,
+        isClaudeRunning: () => false,
+      });
+    },
+  });
+  assert.equal(rOk.exitCode, EXIT_OK);
+  assert.equal(rOk.action, 'healed');
+});

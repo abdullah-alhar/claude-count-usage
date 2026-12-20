@@ -176,6 +176,10 @@ async function runHeal({
     try {
       await installFn(install);
     } catch (err) {
+      if (err && err.exitCode === EXIT_RETRY_LATER) {
+        writeLog('info', `Deferred heal (${check.state}) at ${install.asarPath}: ${err.message || 'Claude is running'}`);
+        return { exitCode: EXIT_RETRY_LATER, action: 'deferred', state: check.state, details: err.message || 'Claude is running', install };
+      }
       writeLog('error', `Heal failed during install at ${install.asarPath}: ${err.message || err}`);
       return { exitCode: EXIT_ERROR, action: 'install-failed', state: check.state, error: err.message || String(err), install };
     }
