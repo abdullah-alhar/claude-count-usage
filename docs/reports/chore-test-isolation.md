@@ -1,6 +1,6 @@
 ## Branch
 
-`chore/test-isolation` from local `main` at `927d62a`. No merge or push.
+The branch `chore/test-isolation` was created from `main` at `927d62a`. Git carried uncommitted changes across a checkout, so the work was first committed by mistake on `main` as `9da30c9`. The user moved that commit onto `chore/test-isolation` and reset `main` to `927d62a`. Nothing was pushed.
 
 ## Summary
 
@@ -27,6 +27,8 @@ Windows, Linux and macOS x64 were untested. No real installation or `install-v2.
 The assertions cover the download destination and fixture tree. They cannot detect arbitrary writes to unrelated absolute paths elsewhere on the system.
 
 ## Noticed but not touched
+
+`tests/security.test.js` now isolates HOME for the installer scenario, so a plain `npm test` is safe to run.
 
 Xcode printed file-event and cache-directory warnings during verification. The suite still passed.
 
