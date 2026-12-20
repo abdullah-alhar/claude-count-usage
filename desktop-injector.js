@@ -29,7 +29,7 @@ const {
   checkPatch,
   resolveClaudeInstall,
 } = require('./heal/check.js');
-const { registerHealScheduler, unregisterHealScheduler } = require('./heal/scheduler.js');
+const { launchAgentPath, registerHealScheduler, unregisterHealScheduler } = require('./heal/scheduler.js');
 const {
   runHeal,
   createHealLogger,
@@ -41,7 +41,6 @@ const {
 const {
   collectHealStatus,
   formatHealStatus,
-  validateLaunchAgentPaths,
   buildHealRegistrationPlan,
   formatHealRegistrationPreview,
 } = require('./heal/status.js');
@@ -2353,26 +2352,58 @@ async function installMacDesktop(extensionDir, options = {}) {
   }
 }
 
-function installHealAgentFiles(sourceDir, root = updater.ccuRoot()) {
-  const destRuntime = updater.runtimeDir(root);
-  fs.mkdirSync(destRuntime, { recursive: true });
-  const injectorSrc = path.join(sourceDir, 'desktop-injector.js');
-  if (!fs.existsSync(injectorSrc)) {
-    throw new Error(`Missing desktop-injector.js at ${injectorSrc}`);
+function installHealAgentFiles(plan, fsImpl) {
+  for (const { from, to } of plan.filesToCopy) {
+    fsImpl.mkdirSync(path.dirname(to), { recursive: true });
+    fsImpl.copyFileSync(from, to);
   }
-  const destInjector = path.join(destRuntime, 'desktop-injector.js');
-  fs.copyFileSync(injectorSrc, destInjector);
-  for (const file of RUNTIME_FILES) {
-    const src = path.join(sourceDir, file);
-    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(destRuntime, file));
+}
+
+function checkHealCopy(plan, fsImpl, run) {
+  const cwd = fsImpl.mkdtempSync(path.join(os.tmpdir(), 'ccu-heal-check-'));
+  try {
+    const output = run(plan.nodePath, [plan.scriptPath, '--heal', '--dry-run'], {
+      cwd, encoding: 'utf8', env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+    });
+    // RunAtLoad starts the agent immediately. Refuse if Claude changed during copying.
+    if (!/^state: patched\r?$/m.test(output)) {
+      throw new Error(`expected state: patched, got ${String(output).trim() || '(no output)'}`);
+    }
+  } catch (err) {
+    throw new Error(`Standalone heal self-check failed: ${err.stderr || err.message}`);
+  } finally {
+    fsImpl.rmdirSync(cwd);
   }
-  const healSrc = path.join(sourceDir, 'heal');
-  const healDest = path.join(destRuntime, 'heal');
-  if (fs.existsSync(healSrc)) {
-    fs.rmSync(healDest, { recursive: true, force: true });
-    fs.cpSync(healSrc, healDest, { recursive: true });
+}
+
+function manageHealAgent(command, options = {}) {
+  const {
+    platform = os.platform(), homedir = os.homedir(), fsImpl = fs,
+    nodePath = process.execPath, stdout = console.log, printOnly = false,
+    execFileSyncImpl = execFileSync,
+  } = options;
+  if (platform !== 'darwin') throw new Error(`${command} requires macOS LaunchAgents.`);
+  if (command === '--disable-heal') {
+    const plistPath = launchAgentPath(homedir);
+    if (!fsImpl.existsSync(plistPath)) return stdout('No heal LaunchAgent registered.');
+    if (printOnly) return stdout(`Would run launchctl unload "${plistPath}" then delete only that plist.`);
+    unregisterHealScheduler({ platform, homedir, fsImpl, execFileSyncImpl });
+    return stdout(`Removed heal LaunchAgent: ${plistPath}`);
   }
-  return destInjector;
+
+  if (!path.isAbsolute(nodePath)) throw new Error('Node path must be absolute.');
+  try {
+    fsImpl.accessSync(nodePath, fs.constants.X_OK);
+    if (!fsImpl.statSync(nodePath).isFile()) throw new Error('Not a file');
+  } catch {
+    throw new Error(`Node path is not executable: ${nodePath}`);
+  }
+  const install = resolveClaudeInstall(platform, { fs: fsImpl, homedir });
+  const patch = (options.checkPatch || checkPatch)({ asarPath: install?.asarPath, fsImpl });
+  if (patch.state !== 'patched') {
+    throw new Error(`Cannot enable heal: Claude must be patched (state: ${patch.state}).`);
+  }
+  return enableHealScheduler(__dirname, { ...options, selfCheck: true });
 }
 
 function enableHealScheduler(sourceDir, options = {}) {
@@ -2389,19 +2420,23 @@ function enableHealScheduler(sourceDir, options = {}) {
     root,
     nodePath,
     homedir: options.homedir || os.homedir(),
-    fsImpl,
   });
 
   if (printOnly) {
     const text = formatHealRegistrationPreview(plan);
+    if (options.selfCheck) {
+      (options.stdout || console.log)(`After copying, before registration: "${nodePath}" "${plan.scriptPath}" --heal --dry-run (isolated temporary directory)`);
+    }
     (options.stdout || console.log)(text);
     return { platform, registered: false, printOnly: true, plan };
   }
 
-  const scriptPath = installHealAgentFiles(sourceDir, root);
-  const logPath = path.join(root, 'logs', 'heal.log');
-  const check = validateLaunchAgentPaths({ nodePath, scriptPath, runtimeRoot: path.join(root, 'runtime') });
-  if (!check.ok) throw new Error(check.errors.join('; '));
+  installHealAgentFiles(plan, fsImpl);
+  const { scriptPath, logPath } = plan;
+  if (options.selfCheck) {
+    checkHealCopy(plan, fsImpl, execFileSyncImpl || execFileSync);
+    fsImpl.mkdirSync(path.dirname(logPath), { recursive: true });
+  }
 
   const result = registerHealScheduler({
     platform,
@@ -2412,7 +2447,7 @@ function enableHealScheduler(sourceDir, options = {}) {
     fsImpl,
     ...(execFileSyncImpl ? { execFileSyncImpl } : {}),
   });
-  console.log('Enabled self-heal scheduler:', result.plistPath || (result.taskNames || []).join(', '));
+  (options.stdout || console.log)('Enabled self-heal scheduler:', result.plistPath || (result.taskNames || []).join(', '));
   return result;
 }
 
@@ -2737,6 +2772,9 @@ if (require.main === module) {
   const macWorker = os.platform() === 'darwin' && rest.includes('--mac-install-worker');
 
   (async () => {
+    if (cmd === '--enable-heal-only' || cmd === '--disable-heal') {
+      return manageHealAgent(cmd, { printOnly });
+    }
     if (cmd === '--heal-status') {
       const status = collectHealStatus({
         platform: os.platform(),
@@ -2865,6 +2903,8 @@ if (require.main === module) {
   node desktop-injector.js patch   [extensionDir] [--with-heal] [--print-only]
   node desktop-injector.js --heal  [--dry-run] [--asar <path>] [--app-path <path>] [--i-know-this-is-real]
   node desktop-injector.js --heal-status
+  node desktop-injector.js --enable-heal-only [--print-only]
+  node desktop-injector.js --disable-heal [--print-only]
   node desktop-injector.js unpatch
   node desktop-injector.js update  <package.zip> [--sha256 <hash>] [--version <version>]
   node desktop-injector.js check
@@ -2920,6 +2960,7 @@ module.exports = {
   verifyMacHealStatic,
   finalizeMacHealInstall,
   resolveHealOverrides,
+  manageHealAgent,
   enableHealScheduler,
   collectHealStatus,
   formatHealStatus,
