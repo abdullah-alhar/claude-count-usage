@@ -30,7 +30,14 @@ const {
   resolveClaudeInstall,
 } = require('./heal/check.js');
 const { registerHealScheduler, unregisterHealScheduler } = require('./heal/scheduler.js');
-const { runHeal, notify, NOTIFY_TITLE, NOTIFY_RESTORED, NOTIFY_FAILED } = require('./heal/runner.js');
+const {
+  runHeal,
+  createHealLogger,
+  notify,
+  NOTIFY_TITLE,
+  NOTIFY_RESTORED,
+  NOTIFY_FAILED,
+} = require('./heal/runner.js');
 
 const MARKER = '// __CLAUDE_COUNT_USAGE_WRAPPER__';
 const RUNTIME_FILES = ['wrapper-runtime.js', 'ccu-update.js'];
@@ -679,21 +686,44 @@ class ClaudeRunningError extends Error {
   }
 }
 
-function isClaudeRunning({ platform = os.platform(), run = spawnSync } = {}) {
+function isClaudeRunning({ platform = os.platform(), run = spawnSync, healMode = false, logger = null } = {}) {
   if (platform === 'darwin') {
     return run('pgrep', ['-x', 'Claude'], { stdio: 'ignore' }).status === 0;
   }
   if (platform === 'win32') {
+    const logReason = (reason) => {
+      if (healMode && typeof logger === 'function') logger('warn', reason);
+    };
     try {
       const result = run('tasklist', ['/FI', 'IMAGENAME eq Claude.exe', '/FO', 'CSV', '/NH'], {
         encoding: 'utf8',
         windowsHide: true,
       });
-      if (!result || result.status !== 0) return false;
+      if (!result || result.error || result.status !== 0) {
+        if (healMode) {
+          const reason = result?.error
+            ? 'tasklist failed to execute; treating Claude as running'
+            : (!result
+              ? 'tasklist returned no result; treating Claude as running'
+              : `tasklist exited with status ${result.status}; treating Claude as running`);
+          logReason(reason);
+          return true;
+        }
+        return false;
+      }
       const out = String(result.stdout || '');
+      if (out.toLowerCase().includes('"claude.exe"')) return true;
       if (/INFO:\s*No tasks/i.test(out)) return false;
-      return out.toLowerCase().includes('"claude.exe"');
+      if (healMode) {
+        logReason('tasklist returned unrecognized output; treating Claude as running');
+        return true;
+      }
+      return false;
     } catch {
+      if (healMode) {
+        logReason('tasklist threw an error; treating Claude as running');
+        return true;
+      }
       return false;
     }
   }
@@ -742,7 +772,7 @@ function safeReplaceAsar(tempAsarPath, asarPath, options = {}) {
   const healMode = !!options.healMode;
   const checkRunning = options.isClaudeRunning || isClaudeRunning;
   if (healMode) {
-    if (checkRunning()) throw new ClaudeRunningError();
+    if (checkRunning({ healMode: true })) throw new ClaudeRunningError();
   } else {
     closeRunningClaude();
   }
@@ -750,7 +780,7 @@ function safeReplaceAsar(tempAsarPath, asarPath, options = {}) {
   const maxAttempts = 6;
   while (true) {
     try {
-      if (healMode && checkRunning()) throw new ClaudeRunningError();
+      if (healMode && checkRunning({ healMode: true })) throw new ClaudeRunningError();
       if (os.platform() === 'win32' && fs.existsSync(asarPath)) {
         const oldTemp = asarPath + '.old-' + Date.now();
         try {
@@ -766,7 +796,7 @@ function safeReplaceAsar(tempAsarPath, asarPath, options = {}) {
       if (err instanceof ClaudeRunningError) throw err;
       attempts++;
       if (attempts >= maxAttempts) {
-        if (healMode && checkRunning()) throw new ClaudeRunningError();
+        if (healMode && checkRunning({ healMode: true })) throw new ClaudeRunningError();
         try {
           fs.copyFileSync(tempAsarPath, asarPath);
           try { fs.unlinkSync(tempAsarPath); } catch {}
@@ -779,7 +809,7 @@ function safeReplaceAsar(tempAsarPath, asarPath, options = {}) {
         }
       }
       if (healMode) {
-        if (checkRunning()) throw new ClaudeRunningError();
+        if (checkRunning({ healMode: true })) throw new ClaudeRunningError();
       } else {
         closeRunningClaude();
       }
@@ -1059,7 +1089,7 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}, optio
 
   // Replace asar safely
   try {
-    if (options.healMode && (options.isClaudeRunning || isClaudeRunning)()) {
+    if (options.healMode && (options.isClaudeRunning || isClaudeRunning)({ healMode: true })) {
       throw new ClaudeRunningError();
     }
     if (os.platform() === 'darwin') fs.renameSync(tempAsarPath, asarPath);
@@ -1451,7 +1481,7 @@ function updateWindowsExeIntegrity(appPath, asarPath, options = {}) {
     let attempts = 0;
     while (true) {
       try {
-        if (healMode && checkRunning()) throw new ClaudeRunningError();
+        if (healMode && checkRunning({ healMode: true })) throw new ClaudeRunningError();
         fs.writeFileSync(exePath, exeBuf);
         console.log('  Updated ASAR integrity in exe successfully.');
         break;
@@ -1463,7 +1493,7 @@ function updateWindowsExeIntegrity(appPath, asarPath, options = {}) {
           break;
         }
         if (healMode) {
-          if (checkRunning()) throw new ClaudeRunningError();
+          if (checkRunning({ healMode: true })) throw new ClaudeRunningError();
         } else {
           closeRunningClaude();
         }
@@ -2039,7 +2069,7 @@ function finalizeMacHealInstall({
 async function installMacDesktop(extensionDir, options = {}) {
   const healMode = !!options.healMode;
   const checkRunning = options.isClaudeRunning || isClaudeRunning;
-  if (healMode && checkRunning()) throw new ClaudeRunningError();
+  if (healMode && checkRunning({ healMode: true })) throw new ClaudeRunningError();
   // Local-testing installers (install-v2) patch whatever Claude Desktop is already installed:
   // no release feed lookup, no download, no version comparison.
   const skipVersionCheck = process.env.CCU_SKIP_VERSION_CHECK === '1' || healMode;
@@ -2093,7 +2123,7 @@ async function installMacDesktop(extensionDir, options = {}) {
     // The candidate was patched as a copy, so Claude may stay open while that happens. In interactive
     // mode it is closed before swapping. In healMode we NEVER kill Claude — we check and abort with 75.
     if (healMode) {
-      if (checkRunning()) throw new ClaudeRunningError();
+      if (checkRunning({ healMode: true })) throw new ClaudeRunningError();
     } else {
       closeRunningClaude();
       if (checkRunning()) {
@@ -2203,7 +2233,7 @@ async function cmdInstall(extensionDir, options = {}) {
     return;
   }
   if (healMode) {
-    if (checkRunning()) throw new ClaudeRunningError();
+    if (checkRunning({ healMode: true })) throw new ClaudeRunningError();
   } else {
     closeRunningClaude();
   }
@@ -2510,19 +2540,23 @@ if (require.main === module) {
       const root = updater.ccuRoot();
       const storedExt = updater.extensionDir(root);
       const healExtDir = fs.existsSync(storedExt) ? storedExt : __dirname;
+      const dryRun = allArgs.includes('--dry-run');
+      const healLogger = dryRun ? null : createHealLogger({ logPath: path.join(root, 'logs', 'heal.log') });
+      const healIsClaudeRunning = (opts = {}) => isClaudeRunning({ healMode: true, logger: healLogger, ...opts });
       const result = await runHeal({
         root,
         asarPath: flag('--asar'),
-        dryRun: allArgs.includes('--dry-run'),
+        dryRun,
         expectedPatchVersion: PATCH_VERSION,
         platform: os.platform(),
         fallbackLocate: locateClaude,
-        isClaudeRunning,
+        logger: healLogger,
+        isClaudeRunning: healIsClaudeRunning,
         installFn: async () => {
           const prevSkip = process.env.CCU_SKIP_VERSION_CHECK;
           process.env.CCU_SKIP_VERSION_CHECK = '1';
           try {
-            await cmdInstall(healExtDir, { withHeal: false, quiet: true, healMode: true, isClaudeRunning });
+            await cmdInstall(healExtDir, { withHeal: false, quiet: true, healMode: true, isClaudeRunning: healIsClaudeRunning });
           } finally {
             if (prevSkip === undefined) delete process.env.CCU_SKIP_VERSION_CHECK;
             else process.env.CCU_SKIP_VERSION_CHECK = prevSkip;

@@ -235,7 +235,7 @@ async function runHeal({
       let plannedAction = 'none';
       if (check.state === 'patched') plannedAction = 'no-op (already patched)';
       else if (check.state === 'unpatched' || check.state === 'stale') {
-        plannedAction = isClaudeRunning() ? 'defer (Claude is running, would exit 75)' : 'patch Claude Desktop';
+        plannedAction = isClaudeRunning({ healMode: true, logger: writeLog }) ? 'defer (Claude is running, would exit 75)' : 'patch Claude Desktop';
       } else {
         plannedAction = `abort (${check.state})`;
       }
@@ -260,7 +260,7 @@ async function runHeal({
     }
 
     // state is 'unpatched' or 'stale'
-    if (isClaudeRunning()) {
+    if (isClaudeRunning({ healMode: true, logger: writeLog })) {
       writeLog('info', `Deferred heal (${check.state}) at ${install.asarPath}: Claude is running`);
       return { exitCode: EXIT_RETRY_LATER, action: 'deferred', state: check.state, details: check.details, install, strategy, kind };
     }

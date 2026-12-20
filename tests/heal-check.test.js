@@ -460,6 +460,104 @@ test('isClaudeRunning parses Windows tasklist CSV output with injectable exec', 
   }), false);
 });
 
+test('isClaudeRunning fails closed on win32 in healMode and logs reason without paths', async t => {
+  const logs = [];
+  const logger = (level, msg) => logs.push({ level, msg });
+
+  // tasklist throws -> true
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    healMode: true,
+    logger,
+    run: () => { throw new Error('ENOENT C:\\Users\\Secret\\tasklist'); },
+  }), true);
+
+  // tasklist exits non-zero -> true
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    healMode: true,
+    logger,
+    run: () => ({ status: 1, stdout: 'INFO: No tasks are running which match the specified criteria.\r\n' }),
+  }), true);
+
+  // unrecognised output -> true
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    healMode: true,
+    logger,
+    run: () => ({ status: 0, stdout: 'localized unexpected message\r\n' }),
+  }), true);
+
+  // "INFO: No tasks" -> false
+  const logsBeforeOk = logs.length;
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    healMode: true,
+    logger,
+    run: () => ({ status: 0, stdout: 'INFO: No tasks are running which match the specified criteria.\r\n' }),
+  }), false);
+  assert.equal(logs.length, logsBeforeOk);
+
+  // output with a Claude.exe row -> true
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    healMode: true,
+    logger,
+    run: () => ({ status: 0, stdout: '"Claude.exe","12345","Console","1","100,000 K"\r\n' }),
+  }), true);
+  assert.equal(logs.length, logsBeforeOk);
+
+  // Logged reasons contain no paths or thrown error text.
+  assert.equal(logs.length, 3);
+  for (const entry of logs) {
+    assert.ok(!entry.msg.includes('Secret'), `log leaked message: ${entry.msg}`);
+    assert.ok(!entry.msg.includes('\\'), `log leaked backslash: ${entry.msg}`);
+    assert.ok(!entry.msg.includes('/'), `log leaked slash: ${entry.msg}`);
+  }
+
+  // non-heal mode with failing tasklist -> exact previous behavior (false)
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    run: () => { throw new Error('spawn failed'); },
+  }), false);
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    run: () => ({ status: 1, stdout: '' }),
+  }), false);
+  assert.equal(injector.isClaudeRunning({
+    platform: 'win32',
+    run: () => ({ status: 0, stdout: 'localized unexpected message\r\n' }),
+  }), false);
+
+  // heal with failing tasklist -> exit 75, installFn not called, no writes, reason in heal.log
+  const dir = tempDir(t);
+  const root = path.join(dir, 'ccu');
+  const asarPath = buildFixtureAsar(path.join(dir, 'resources', 'app.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
+    'index.js': 'console.log("orig");\n',
+  });
+  const origBytes = fs.readFileSync(asarPath);
+  let installCalls = 0;
+  const res = await runHeal({
+    root,
+    platform: 'win32',
+    expectedPatchVersion: PATCH_VERSION,
+    locate: () => ({ appPath: dir, asarPath, platform: 'win32' }),
+    isClaudeRunning: (opts) => injector.isClaudeRunning({
+      ...opts,
+      platform: 'win32',
+      run: () => ({ status: 1, stdout: '' }),
+    }),
+    installFn: async () => { installCalls++; },
+  });
+  assert.equal(res.exitCode, EXIT_RETRY_LATER);
+  assert.equal(res.action, 'deferred');
+  assert.equal(installCalls, 0);
+  assert.deepEqual(fs.readFileSync(asarPath), origBytes);
+  const healLog = fs.readFileSync(path.join(root, 'logs', 'heal.log'), 'utf8');
+  assert.match(healLog, /tasklist exited with status 1/);
+});
+
 test('healMode never kills Claude and aborts with exit 75 if Claude starts before swap', async t => {
   const dir = tempDir(t);
   const fakeHome = path.join(dir, 'home');
