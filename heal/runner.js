@@ -6,7 +6,7 @@
 const defaultFs = require('fs');
 const path = require('path');
 const os = require('os');
-const { checkPatch, resolveClaudeInstall } = require('./check.js');
+const { PATCH_VERSION, checkPatch, resolveClaudeInstall } = require('./check.js');
 
 const LOCK_STALE_MS = 10 * 60 * 1000;
 const LOG_MAX_BYTES = 200 * 1024;
@@ -97,7 +97,7 @@ async function runHeal({
   root,
   asarPath = null,
   dryRun = false,
-  expectedPayloadVersion = null,
+  expectedPatchVersion = PATCH_VERSION,
   platform = os.platform(),
   locate = () => resolveClaudeInstall(platform, { fs: fsImpl }),
   isClaudeRunning = () => false,
@@ -139,7 +139,7 @@ async function runHeal({
       return { exitCode: EXIT_ERROR, action: 'missing-install', state: 'missing', install: null };
     }
 
-    const check = checkPatch({ asarPath: install.asarPath, expectedPayloadVersion, fsImpl });
+    const check = checkPatch({ asarPath: install.asarPath, expectedPatchVersion, fsImpl });
     if (dryRun) {
       let plannedAction = 'none';
       if (check.state === 'patched') plannedAction = 'no-op (already patched)';
@@ -184,7 +184,7 @@ async function runHeal({
       return { exitCode: EXIT_ERROR, action: 'install-failed', state: check.state, error: err.message || String(err), install };
     }
 
-    const after = checkPatch({ asarPath: install.asarPath, expectedPayloadVersion, fsImpl });
+    const after = checkPatch({ asarPath: install.asarPath, expectedPatchVersion, fsImpl });
     if (after.state === 'patched') {
       writeLog('info', `Heal succeeded at ${install.asarPath}: ${after.details}`);
       return { exitCode: EXIT_OK, action: 'healed', state: after.state, details: after.details, install };

@@ -10,6 +10,8 @@ const os = require('os');
 
 const MARKER_FILENAME = '.ccu-marker.json';
 const TOOL_NAME = 'claude-count-usage';
+// Bump only when patchAsar, wrapper-runtime.js, or the integrity/signing logic changes.
+const PATCH_VERSION = '1';
 const MAX_ASAR_HEADER_BYTES = 64 * 1024 * 1024;
 const MAX_MARKER_BYTES = 64 * 1024;
 
@@ -25,8 +27,14 @@ function readExpectedPayloadVersion(baseDir = path.join(__dirname, '..'), fsImpl
   return null;
 }
 
-function buildMarkerPayload({ payloadVersion, claudeVersion = '', patchedAt = new Date().toISOString() }) {
+function buildMarkerPayload({
+  patchVersion = PATCH_VERSION,
+  payloadVersion = '',
+  claudeVersion = '',
+  patchedAt = new Date().toISOString(),
+}) {
   return {
+    patchVersion: String(patchVersion),
     payloadVersion: String(payloadVersion || ''),
     patchedAt,
     claudeVersion: String(claudeVersion || ''),
@@ -86,7 +94,7 @@ function readAsarHeaderMinimal(asarPath, fsImpl = defaultFs) {
   }
 }
 
-function checkPatch({ asarPath, expectedPayloadVersion, fsImpl = defaultFs } = {}) {
+function checkPatch({ asarPath, expectedPatchVersion = PATCH_VERSION, fsImpl = defaultFs } = {}) {
   if (!asarPath || typeof asarPath !== 'string') {
     return { state: 'error', details: 'No asarPath provided' };
   }
@@ -127,21 +135,29 @@ function checkPatch({ asarPath, expectedPayloadVersion, fsImpl = defaultFs } = {
     } catch (err) {
       return { state: 'error', details: `Marker ${MARKER_FILENAME} contains invalid JSON: ${err.message}` };
     }
-    if (!marker || typeof marker !== 'object' || typeof marker.payloadVersion !== 'string') {
-      return { state: 'error', details: `Marker ${MARKER_FILENAME} is missing payloadVersion` };
+    if (!marker || typeof marker !== 'object') {
+      return { state: 'error', details: `Marker ${MARKER_FILENAME} is not a JSON object` };
     }
 
-    if (expectedPayloadVersion && marker.payloadVersion !== String(expectedPayloadVersion)) {
+    if (typeof marker.patchVersion !== 'string' || !marker.patchVersion) {
       return {
         state: 'stale',
-        details: `Installed payload ${marker.payloadVersion} differs from expected ${expectedPayloadVersion}`,
+        details: `Legacy marker missing patchVersion (expected ${expectedPatchVersion})`,
+        marker,
+      };
+    }
+
+    if (expectedPatchVersion && marker.patchVersion !== String(expectedPatchVersion)) {
+      return {
+        state: 'stale',
+        details: `Installed patchVersion ${marker.patchVersion} differs from expected ${expectedPatchVersion}`,
         marker,
       };
     }
 
     return {
       state: 'patched',
-      details: `Marker matches payload version ${marker.payloadVersion}`,
+      details: `Marker matches patchVersion ${marker.patchVersion}`,
       marker,
     };
   } catch (err) {
@@ -275,6 +291,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     MARKER_FILENAME,
     TOOL_NAME,
+    PATCH_VERSION,
     readExpectedPayloadVersion,
     buildMarkerPayload,
     readAsarHeaderMinimal,

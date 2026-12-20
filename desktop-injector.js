@@ -23,6 +23,7 @@ const { execFileSync, spawn, spawnSync } = require('child_process');
 const updater = require('./ccu-update.js');
 const {
   MARKER_FILENAME,
+  PATCH_VERSION,
   readExpectedPayloadVersion,
   buildMarkerPayload,
   checkPatch,
@@ -878,13 +879,14 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}, optio
   const wrapperBuf = Buffer.from(wrapperSource, 'utf8');
 
   const payloadVersion = readExtensionVersion(extensionDir) || readExpectedPayloadVersion(__dirname) || '';
+  const patchVersion = options.patchVersion || PATCH_VERSION;
   let existingMarkerMatches = false;
   const existingMarkerNode = getNode(header, MARKER_FILENAME);
   if (existingMarkerNode) {
     try {
       const markerBufExisting = readFileFromAsar(asarPath, dataOffset, existingMarkerNode);
       const parsedMarker = markerBufExisting ? JSON.parse(markerBufExisting.toString('utf8')) : null;
-      existingMarkerMatches = !!parsedMarker && parsedMarker.payloadVersion === payloadVersion;
+      existingMarkerMatches = !!parsedMarker && parsedMarker.patchVersion === patchVersion;
     } catch {
       existingMarkerMatches = false;
     }
@@ -908,6 +910,7 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}, optio
 
   // Build patch marker written at the ASAR root before header serialization/integrity hashing.
   const markerPayload = buildMarkerPayload({
+    patchVersion,
     payloadVersion,
     claudeVersion: pkg.version || '',
   });
@@ -2402,12 +2405,11 @@ if (require.main === module) {
       const root = updater.ccuRoot();
       const storedExt = updater.extensionDir(root);
       const healExtDir = fs.existsSync(storedExt) ? storedExt : __dirname;
-      const expectedPayloadVersion = readExtensionVersion(healExtDir) || readExpectedPayloadVersion(__dirname);
       const result = await runHeal({
         root,
         asarPath: flag('--asar'),
         dryRun: allArgs.includes('--dry-run'),
-        expectedPayloadVersion,
+        expectedPatchVersion: PATCH_VERSION,
         platform: os.platform(),
         locate: () => resolveClaudeInstall(os.platform(), { fs }) || locateClaude(),
         isClaudeRunning,

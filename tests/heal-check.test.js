@@ -10,11 +10,11 @@ const test = require('node:test');
 const {
   MARKER_FILENAME,
   TOOL_NAME,
+  PATCH_VERSION,
   buildMarkerPayload,
   checkPatch,
   compareSemver,
   resolveClaudeInstall,
-  readExpectedPayloadVersion,
 } = require('../heal/check.js');
 const {
   buildLaunchAgentPlist,
@@ -77,49 +77,55 @@ function makeFakeExtensionDir(dir, version = '2.0.1') {
   return extDir;
 }
 
-test('checkPatch states: missing, unpatched, patched, stale, error', t => {
+test('checkPatch states: missing, unpatched, patched, stale, legacy-stale, error', t => {
   const dir = tempDir(t);
-  const currentVersion = readExpectedPayloadVersion();
-  assert.ok(currentVersion, 'expected repo version to be readable');
 
   // missing
-  assert.equal(checkPatch({ asarPath: path.join(dir, 'does-not-exist.asar'), expectedPayloadVersion: currentVersion }).state, 'missing');
+  assert.equal(checkPatch({ asarPath: path.join(dir, 'does-not-exist.asar'), expectedPatchVersion: PATCH_VERSION }).state, 'missing');
 
   // unpatched (valid asar, no marker)
   const unpatched = buildFixtureAsar(path.join(dir, 'unpatched.asar'), {
     'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
     'index.js': 'console.log("hello");\n',
   });
-  assert.equal(checkPatch({ asarPath: unpatched, expectedPayloadVersion: currentVersion }).state, 'unpatched');
+  assert.equal(checkPatch({ asarPath: unpatched, expectedPatchVersion: PATCH_VERSION }).state, 'unpatched');
 
-  // patched (marker matches expected version)
+  // patched (payloadVersion differs, patchVersion equal -> patched)
   const patched = buildFixtureAsar(path.join(dir, 'patched.asar'), {
     'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
     'index.js': 'console.log("hello");\n',
-    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: currentVersion, claudeVersion: '1.10.0' })),
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ patchVersion: PATCH_VERSION, payloadVersion: '9.9.9', claudeVersion: '1.10.0' })),
   });
-  const patchedRes = checkPatch({ asarPath: patched, expectedPayloadVersion: currentVersion });
+  const patchedRes = checkPatch({ asarPath: patched, expectedPatchVersion: PATCH_VERSION });
   assert.equal(patchedRes.state, 'patched');
   assert.equal(patchedRes.marker.tool, TOOL_NAME);
 
-  // stale (older marker version)
+  // stale (different patchVersion)
   const stale = buildFixtureAsar(path.join(dir, 'stale.asar'), {
     'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
     'index.js': 'console.log("hello");\n',
-    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '1.0.0', claudeVersion: '1.10.0' })),
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ patchVersion: '0', payloadVersion: '2.0.1', claudeVersion: '1.10.0' })),
   });
-  assert.equal(checkPatch({ asarPath: stale, expectedPayloadVersion: currentVersion }).state, 'stale');
+  assert.equal(checkPatch({ asarPath: stale, expectedPatchVersion: PATCH_VERSION }).state, 'stale');
+
+  // legacy marker without patchVersion -> stale
+  const legacy = buildFixtureAsar(path.join(dir, 'legacy.asar'), {
+    'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
+    'index.js': 'console.log("hello");\n',
+    [MARKER_FILENAME]: JSON.stringify({ payloadVersion: '2.0.1', claudeVersion: '1.10.0', tool: TOOL_NAME }),
+  });
+  assert.equal(checkPatch({ asarPath: legacy, expectedPatchVersion: PATCH_VERSION }).state, 'stale');
 
   // non-asar / corrupt file -> error
   const corrupt = path.join(dir, 'corrupt.asar');
   fs.writeFileSync(corrupt, 'this is not an asar archive at all');
-  assert.equal(checkPatch({ asarPath: corrupt, expectedPayloadVersion: currentVersion }).state, 'error');
+  assert.equal(checkPatch({ asarPath: corrupt, expectedPatchVersion: PATCH_VERSION }).state, 'error');
 });
 
 test('checkPatch reads only the ASAR header and marker bytes, never the whole file', t => {
   const dir = tempDir(t);
   const bigPayload = Buffer.alloc(2 * 1024 * 1024, 0x41); // 2 MB dummy blob
-  const markerText = JSON.stringify(buildMarkerPayload({ payloadVersion: '2.0.1', claudeVersion: '1.10.0' }));
+  const markerText = JSON.stringify(buildMarkerPayload({ patchVersion: PATCH_VERSION, payloadVersion: '2.0.1', claudeVersion: '1.10.0' }));
   const asarPath = buildFixtureAsar(path.join(dir, 'big.asar'), {
     'package.json': JSON.stringify({ name: 'claude', version: '1.10.0', main: 'index.js' }),
     'big.bin': bigPayload,
@@ -139,7 +145,7 @@ test('checkPatch reads only the ASAR header and marker bytes, never the whole fi
     },
   };
 
-  const result = checkPatch({ asarPath, expectedPayloadVersion: '2.0.1', fsImpl: spyFs });
+  const result = checkPatch({ asarPath, expectedPatchVersion: PATCH_VERSION, fsImpl: spyFs });
   assert.equal(result.state, 'patched');
   const totalBytesRead = reads.reduce((sum, r) => sum + r.length, 0);
   assert.ok(totalBytesRead < 4096, `expected tiny header+marker read, got ${totalBytesRead} bytes (file is ${fileSize})`);
@@ -167,8 +173,9 @@ test('patchAsar writes .ccu-marker.json inside integrity-covered header (hash ch
   const patchedHash = injector.computeAsarHeaderHash(asarPath);
   assert.notEqual(patchedHash, unpatchedHash, 'header integrity hash must change after adding marker and wrapper');
 
-  const check = checkPatch({ asarPath, expectedPayloadVersion: '2.0.1' });
+  const check = checkPatch({ asarPath, expectedPatchVersion: PATCH_VERSION });
   assert.equal(check.state, 'patched');
+  assert.equal(check.marker.patchVersion, PATCH_VERSION);
   assert.equal(check.marker.payloadVersion, '2.0.1');
   assert.equal(check.marker.claudeVersion, '1.10.5');
   assert.equal(check.marker.tool, TOOL_NAME);
@@ -187,12 +194,12 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   const patched = buildFixtureAsar(path.join(dir, 'patched.asar'), {
     'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
     'index.js': 'console.log(1);\n',
-    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '2.0.1', claudeVersion: '1.0.0' })),
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ patchVersion: PATCH_VERSION, payloadVersion: '2.0.1', claudeVersion: '1.0.0' })),
   });
   const stale = buildFixtureAsar(path.join(dir, 'stale.asar'), {
     'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
     'index.js': 'console.log(1);\n',
-    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '1.9.0', claudeVersion: '1.0.0' })),
+    [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ patchVersion: '0', payloadVersion: '2.0.1', claudeVersion: '1.0.0' })),
   });
   const corrupt = path.join(dir, 'corrupt.asar');
   fs.writeFileSync(corrupt, 'nope');
@@ -201,7 +208,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
     buildFixtureAsar(targetAsar, {
       'package.json': JSON.stringify({ name: 'claude', version: '1.0.0', main: 'index.js' }),
       'index.js': 'console.log(1);\n',
-      [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ payloadVersion: '2.0.1', claudeVersion: '1.0.0' })),
+      [MARKER_FILENAME]: JSON.stringify(buildMarkerPayload({ patchVersion: PATCH_VERSION, payloadVersion: '2.0.1', claudeVersion: '1.0.0' })),
     });
   };
 
@@ -209,7 +216,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   let calls = 0;
   const r1 = await runHeal({
     root: path.join(dir, 'r1'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: unpatched }),
     isClaudeRunning: () => false,
     installFn: async (inst) => { calls++; writePatchedMarker(inst.asarPath); },
@@ -228,7 +235,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   calls = 0;
   const r2 = await runHeal({
     root: path.join(dir, 'r2'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: unpatched }),
     isClaudeRunning: () => true,
     installFn: async () => { calls++; },
@@ -240,7 +247,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   calls = 0;
   const r3 = await runHeal({
     root: path.join(dir, 'r3'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: patched }),
     isClaudeRunning: () => false,
     installFn: async () => { calls++; },
@@ -252,7 +259,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   calls = 0;
   const r4 = await runHeal({
     root: path.join(dir, 'r4'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: stale }),
     isClaudeRunning: () => false,
     installFn: async (inst) => { calls++; writePatchedMarker(inst.asarPath); },
@@ -267,7 +274,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   calls = 0;
   const r5 = await runHeal({
     root: lockRoot,
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: unpatched }),
     isClaudeRunning: () => false,
     installFn: async () => { calls++; },
@@ -285,7 +292,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   const r5b = await runHeal({
     root: staleLockRoot,
     now: () => futureNow,
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: unpatched }),
     isClaudeRunning: () => false,
     installFn: async (inst) => { calls++; writePatchedMarker(inst.asarPath); },
@@ -298,7 +305,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   calls = 0;
   const r6 = await runHeal({
     root: path.join(dir, 'r6'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => null,
     installFn: async () => { calls++; },
   });
@@ -309,7 +316,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   calls = 0;
   const r6b = await runHeal({
     root: path.join(dir, 'r6b'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: corrupt }),
     installFn: async () => { calls++; },
   });
@@ -324,7 +331,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   const logged = [];
   const r7 = await runHeal({
     root: path.join(dir, 'r7'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: unpatched }),
     isClaudeRunning: () => false,
     logger: (lvl, msg) => logged.push(`${lvl}:${msg}`),
@@ -339,7 +346,7 @@ test('runHeal decision table and dry-run behavior with injected deps', async t =
   const r8 = await runHeal({
     root: path.join(dir, 'r8'),
     dryRun: true,
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath: unpatched }),
     isClaudeRunning: () => false,
     stdout: line => out.push(line),
@@ -466,7 +473,7 @@ test('healMode never kills Claude and aborts with exit 75 if Claude starts befor
   // 1. Running at start -> runHeal returns 75, file untouched
   const rStart = await runHeal({
     root: path.join(dir, 'h1'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath }),
     isClaudeRunning: () => true,
     installFn: async () => { throw new Error('must not be called'); },
@@ -478,7 +485,7 @@ test('healMode never kills Claude and aborts with exit 75 if Claude starts befor
   let checks = 0;
   const rMid = await runHeal({
     root: path.join(dir, 'h2'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath }),
     isClaudeRunning: () => (++checks >= 2),
     installFn: async (inst) => {
@@ -495,7 +502,7 @@ test('healMode never kills Claude and aborts with exit 75 if Claude starts befor
   // 3. Not running throughout -> proceeds and patches
   const rOk = await runHeal({
     root: path.join(dir, 'h3'),
-    expectedPayloadVersion: '2.0.1',
+    expectedPatchVersion: PATCH_VERSION,
     locate: () => ({ appPath: dir, asarPath }),
     isClaudeRunning: () => false,
     installFn: async (inst) => {
