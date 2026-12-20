@@ -38,6 +38,13 @@ const {
   NOTIFY_RESTORED,
   NOTIFY_FAILED,
 } = require('./heal/runner.js');
+const {
+  collectHealStatus,
+  formatHealStatus,
+  validateLaunchAgentPaths,
+  buildHealRegistrationPlan,
+  formatHealRegistrationPreview,
+} = require('./heal/status.js');
 
 const MARKER = '// __CLAUDE_COUNT_USAGE_WRAPPER__';
 const RUNTIME_FILES = ['wrapper-runtime.js', 'ccu-update.js'];
@@ -2368,21 +2375,52 @@ function installHealAgentFiles(sourceDir, root = updater.ccuRoot()) {
   return destInjector;
 }
 
-function enableHealScheduler(sourceDir) {
-  const root = updater.ccuRoot();
+function enableHealScheduler(sourceDir, options = {}) {
+  const platform = options.platform || os.platform();
+  const root = options.root || updater.ccuRoot();
+  const nodePath = options.nodePath || process.execPath;
+  const fsImpl = options.fsImpl || fs;
+  const execFileSyncImpl = options.execFileSyncImpl;
+  const printOnly = !!options.printOnly;
+
+  const plan = buildHealRegistrationPlan({
+    platform,
+    sourceDir,
+    root,
+    nodePath,
+    homedir: options.homedir || os.homedir(),
+    fsImpl,
+  });
+
+  if (printOnly) {
+    const text = formatHealRegistrationPreview(plan);
+    (options.stdout || console.log)(text);
+    return { platform, registered: false, printOnly: true, plan };
+  }
+
   const scriptPath = installHealAgentFiles(sourceDir, root);
   const logPath = path.join(root, 'logs', 'heal.log');
+  const check = validateLaunchAgentPaths({ nodePath, scriptPath, runtimeRoot: path.join(root, 'runtime') });
+  if (!check.ok) throw new Error(check.errors.join('; '));
+
   const result = registerHealScheduler({
-    platform: os.platform(),
-    nodePath: process.execPath,
+    platform,
+    nodePath,
     scriptPath,
     logPath,
+    homedir: options.homedir || os.homedir(),
+    fsImpl,
+    ...(execFileSyncImpl ? { execFileSyncImpl } : {}),
   });
   console.log('Enabled self-heal scheduler:', result.plistPath || (result.taskNames || []).join(', '));
   return result;
 }
 
 async function cmdInstall(extensionDir, options = {}) {
+  if (options.printOnly) {
+    if (options.withHeal) enableHealScheduler(__dirname, options);
+    return;
+  }
   const healMode = !!options.healMode;
   const checkRunning = options.isClaudeRunning || isClaudeRunning;
   if (os.platform() === 'darwin') {
@@ -2455,6 +2493,10 @@ async function cmdInstall(extensionDir, options = {}) {
 }
 
 async function cmdPatch(extensionDir, options = {}) {
+  if (options.printOnly) {
+    if (options.withHeal) enableHealScheduler(__dirname, options);
+    return;
+  }
   if (os.platform() === 'darwin') {
     await installMacDesktop(extensionDir);
     if (options.withHeal) enableHealScheduler(__dirname);
@@ -2691,9 +2733,34 @@ if (require.main === module) {
     return i >= 0 && allArgs[i + 1] ? allArgs[i + 1] : fallback;
   };
   const withHeal = allArgs.includes('--with-heal');
+  const printOnly = allArgs.includes('--print-only');
   const macWorker = os.platform() === 'darwin' && rest.includes('--mac-install-worker');
 
   (async () => {
+    if (cmd === '--heal-status') {
+      const status = collectHealStatus({
+        platform: os.platform(),
+        homedir: os.homedir(),
+        env: process.env,
+        root: updater.ccuRoot(),
+        expectedPatchVersion: PATCH_VERSION,
+        locate: () => resolveClaudeInstall(os.platform(), { fs }) || locateClaude(),
+        isClaudeRunning: (opts) => isClaudeRunning({ healMode: true, ...opts }),
+      });
+      console.log(formatHealStatus(status));
+      process.exit(0);
+      return;
+    }
+    if (printOnly && withHeal) {
+      enableHealScheduler(__dirname, { printOnly: true });
+      process.exit(0);
+      return;
+    }
+    if (printOnly) {
+      console.log('--print-only makes no changes (combine with --with-heal to preview scheduler registration).');
+      process.exit(0);
+      return;
+    }
     if (cmd === '--heal') {
       const overrides = resolveHealOverrides({
         appPath: flag('--app-path'),
@@ -2794,9 +2861,10 @@ if (require.main === module) {
         break;
       default:
         console.log(`Usage:
-  node desktop-injector.js install [extensionDir] [--with-heal]
-  node desktop-injector.js patch   [extensionDir] [--with-heal]
+  node desktop-injector.js install [extensionDir] [--with-heal] [--print-only]
+  node desktop-injector.js patch   [extensionDir] [--with-heal] [--print-only]
   node desktop-injector.js --heal  [--dry-run] [--asar <path>] [--app-path <path>] [--i-know-this-is-real]
+  node desktop-injector.js --heal-status
   node desktop-injector.js unpatch
   node desktop-injector.js update  <package.zip> [--sha256 <hash>] [--version <version>]
   node desktop-injector.js check
@@ -2852,5 +2920,10 @@ module.exports = {
   verifyMacHealStatic,
   finalizeMacHealInstall,
   resolveHealOverrides,
+  enableHealScheduler,
+  collectHealStatus,
+  formatHealStatus,
+  buildHealRegistrationPlan,
+  formatHealRegistrationPreview,
   notify
 };
