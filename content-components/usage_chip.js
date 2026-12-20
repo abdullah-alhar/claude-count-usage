@@ -1,19 +1,30 @@
 'use strict';
 
+// Pure severity classifier for v2 usage meters (fixed thresholds: 70% warning, 90% critical).
+// Legacy getSeverityColor() in content_utils.js remains untouched because it reads CONFIG and returns hex.
+function getSeverity(pct) {
+	if (pct == null || typeof pct === 'boolean') return 'normal';
+	const n = Number(pct);
+	if (!Number.isFinite(n)) return 'normal';
+	if (n >= 90) return 'critical';
+	if (n >= 70) return 'warning';
+	return 'normal';
+}
+
 // Static handoff markup only. Account data is assigned through DOM properties.
 const CounterView = (() => {
 	const refresh = `<button class="ib" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg></button>`;
 	const gear = `<button class="ib" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M9.5 2h5l.6 2.7 2.1 1.2 2.6-.8 2.5 4.3-2 1.9v2.4l2 1.9-2.5 4.3-2.6-.8-2.1 1.2-.6 2.2h-5l-.6-2.2-2.1-1.2-2.6.8-2.5-4.3 2-1.9v-2.4l-2-1.9 2.5-4.3 2.6.8 2.1-1.2z"></path></svg></button>`;
 	const chevron = `<button class="ib" aria-label="Expand details" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>`;
-	const sidebar = `<div class="card"><div style="display:flex;align-items:center;justify-content:space-between"><div style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600">Usage</span><span class="pk"><b></b>PEAK</span></div><div style="display:flex">${refresh}${gear}${chevron}</div></div><div class="row"><span>Session</span><div class="bar"><i style="width:0%;background:#E8875F"></i></div><b style="color:#E8875F;text-align:right">0%</b><span class="mono">—</span></div><div class="row"><span>Weekly</span><div class="bar"><i style="width:0%;background:#7FA3FF"></i></div><b style="color:#7FA3FF;text-align:right">0%</b><span class="mono">—</span></div></div>`;
+	const sidebar = `<div class="card"><div style="display:flex;align-items:center;justify-content:space-between"><div style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600">Usage</span><span class="pk"><b></b>PEAK</span></div><div style="display:flex">${refresh}${gear}${chevron}</div></div><div class="row"><span>Session</span><div class="bar"><i data-meter="session" data-severity="normal" style="width:0%"></i></div><b data-meter="session" data-severity="normal" style="text-align:right">0%</b><span class="mono">—</span></div><div class="row"><span>Weekly</span><div class="bar"><i data-meter="weekly" data-severity="normal" style="width:0%"></i></div><b data-meter="weekly" data-severity="normal" style="text-align:right">0%</b><span class="mono">—</span></div></div>`;
 	const composer = `<div style="display:flex;align-items:center;gap:14px;height:44px;padding:0 8px 0 14px;background:#1A1A1E;border:1px solid #2C2C32;border-radius:12px;width:680px;box-sizing:border-box">
 <span class="pk"><b></b>PEAK</span>
-<span style="font-size:12px">Session</span><div class="bar" style="width:90px"><i style="width:0%;background:#E8875F"></i></div><b style="font-size:12px;color:#E8875F">0%</b><span class="mono">—</span>
+<span style="font-size:12px">Session</span><div class="bar" style="width:90px"><i data-meter="session" data-severity="normal" style="width:0%"></i></div><b data-meter="session" data-severity="normal" style="font-size:12px">0%</b><span class="mono">—</span>
 <span style="width:1px;height:18px;background:#2C2C32"></span>
-<span style="font-size:12px">Weekly</span><div class="bar" style="width:90px"><i style="width:0%;background:#7FA3FF"></i></div><b style="font-size:12px;color:#7FA3FF">0%</b><span class="mono">—</span>
+<span style="font-size:12px">Weekly</span><div class="bar" style="width:90px"><i data-meter="weekly" data-severity="normal" style="width:0%"></i></div><b data-meter="weekly" data-severity="normal" style="font-size:12px">0%</b><span class="mono">—</span>
 <span style="flex:1"></span>${refresh}${gear}</div>`;
 	const header = `<div style="display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 6px 0 14px;background:#1A1A1E;border:1px solid #2C2C32;border-radius:20px">
-<span class="pk"><b></b>PEAK</span><b style="font-size:13px;color:#E8875F">0%</b><span class="mono">—</span><span style="color:#3A3A42">|</span><b style="font-size:13px;color:#7FA3FF">0%</b><span class="mono">—</span>
+<span class="pk"><b></b>PEAK</span><b data-meter="session" data-severity="normal" style="font-size:13px">0%</b><span class="mono">—</span><span style="color:#3A3A42">|</span><b data-meter="weekly" data-severity="normal" style="font-size:13px">0%</b><span class="mono">—</span>
 ${gear}</div>`;
 	const details = `<div style="border-top:1px solid #2C2C32;padding-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
 <div><div class="sec">SESSION RESETS</div><div style="font-size:13px;margin-top:3px">—</div></div>
@@ -53,6 +64,12 @@ ${gear}</div>`;
 .seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 .seg button{height:40px;border-radius:10px;border:1px solid #2C2C32;background:#1E1E23;color:#B4B4BC;font-size:12px}
 .seg button[aria-pressed=true]{border:2px solid #7FA3FF;background:#1C2233;color:#ECECEE;font-weight:600}
+[data-meter=session][data-severity=normal]{--bar:#E8875F}
+[data-meter=weekly][data-severity=normal]{--bar:#7FA3FF}
+[data-meter][data-severity=warning]{--bar:#F2B84B}
+[data-meter][data-severity=critical]{--bar:#E5534B}
+.bar i[data-severity]{background:var(--bar)}
+b[data-severity]{color:var(--bar)}
 `;
 	const fonts = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap";
 
@@ -142,11 +159,19 @@ ${gear}</div>`;
 			peakNote.hidden = !peak;
 			fields.forEach(({ value, group, fill, time, reset }, i) => {
 				const meter = meters[i];
+				const meterKey = i ? 'weekly' : 'session';
+				const severity = getSeverity(meter.percent);
 				for (const el of group) el.hidden = !meter.visible;
 				reset.hidden = !meter.visible;
 				value.textContent = meter.percent == null ? '—' : Math.round(meter.percent) + '%';
 				value.setAttribute('aria-label', (i ? 'Weekly ' : 'Session ') + value.textContent);
-				if (fill) fill.style.width = Math.min(100, Math.max(0, meter.percent || 0)) + '%';
+				value.setAttribute('data-meter', meterKey);
+				value.setAttribute('data-severity', severity);
+				if (fill) {
+					fill.setAttribute('data-meter', meterKey);
+					fill.setAttribute('data-severity', severity);
+					fill.style.width = Math.min(100, Math.max(0, meter.percent || 0)) + '%';
+				}
 				time.textContent = meter.time;
 				reset.lastElementChild.textContent = meter.reset;
 			});
@@ -731,6 +756,8 @@ class UsageChip {
 
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		getSeverity,
+		CounterView,
 		resolveHeaderSlot,
 		collectHeaderObstacles,
 		HEADER_BAR_FULL_WIDTH,

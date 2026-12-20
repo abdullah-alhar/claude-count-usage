@@ -40,3 +40,4 @@ Two sections apply: workflow rules (how to work) and v2 implementation rules (ho
 
 ## Tokens
 bg #0E0E10 · surface #16161A · card #1A1A1E · border #2C2C32 · text #ECECEE · muted #A3A3AD/#8E8E98 · session #E8875F · weekly #7FA3FF · switch #5B7FE0 · peak #FFB08F on #3A2218
+severity: normal (session #E8875F · weekly #7FA3FF) · warning #F2B84B (70% to <90%) · critical #E5534B (90%+)
