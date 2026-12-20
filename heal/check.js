@@ -87,7 +87,7 @@ function readAsarHeaderMinimal(asarPath, fsImpl = defaultFs) {
       throw new Error('ASAR header JSON is missing files index');
     }
 
-    return { header, dataOffset: 8 + payloadSize, fileSize, fd };
+    return { header, headerBuf, dataOffset: 8 + payloadSize, fileSize, fd };
   } catch (err) {
     try { fsImpl.closeSync(fd); } catch {}
     throw err;

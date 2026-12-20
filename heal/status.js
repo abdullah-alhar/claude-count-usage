@@ -126,6 +126,7 @@ function collectHealStatus({
   expectedPatchVersion = PATCH_VERSION,
   fsImpl = defaultFs,
   execImpl = defaultSpawnSync,
+  logLimit = 20,
   now = () => Date.now(),
   locate = () => resolveClaudeInstall(platform, { fs: fsImpl, homedir, env }),
   isClaudeRunning = () => false,
@@ -183,7 +184,7 @@ function collectHealStatus({
     try {
       const content = fsImpl.readFileSync(logPath, 'utf8');
       const allLines = content.split(/\r?\n/).filter(Boolean);
-      logLines = allLines.slice(-20);
+      logLines = allLines.slice(-logLimit);
       lastExitCode = parseLastExitCode(allLines);
     } catch {}
   }
