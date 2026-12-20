@@ -687,13 +687,32 @@ class ClaudeRunningError extends Error {
 }
 
 function isClaudeRunning({ platform = os.platform(), run = spawnSync, healMode = false, logger = null } = {}) {
+  const logReason = (reason) => {
+    if (healMode && typeof logger === 'function') logger('warn', reason);
+  };
   if (platform === 'darwin') {
-    return run('pgrep', ['-x', 'Claude'], { stdio: 'ignore' }).status === 0;
+    try {
+      const result = run('pgrep', ['-x', 'Claude'], { stdio: 'ignore' });
+      if (healMode) {
+        if (!result || result.error) {
+          logReason('pgrep failed to execute; treating Claude as running');
+          return true;
+        }
+        if (result.status === 0) return true;
+        if (result.status === 1) return false;
+        logReason(`pgrep exited with status ${result.status}; treating Claude as running`);
+        return true;
+      }
+      return result.status === 0;
+    } catch (err) {
+      if (healMode) {
+        logReason('pgrep threw an error; treating Claude as running');
+        return true;
+      }
+      throw err;
+    }
   }
   if (platform === 'win32') {
-    const logReason = (reason) => {
-      if (healMode && typeof logger === 'function') logger('warn', reason);
-    };
     try {
       const result = run('tasklist', ['/FI', 'IMAGENAME eq Claude.exe', '/FO', 'CSV', '/NH'], {
         encoding: 'utf8',
@@ -826,9 +845,9 @@ function safeReplaceAsar(tempAsarPath, asarPath, options = {}) {
 
 // ─── Surgical ASAR Patcher ──────────────────────────────────
 
-function asarBackupPath(asarPath) {
+function asarBackupPath(asarPath, runtimeDir = null) {
   if (os.platform() === 'darwin') {
-    return path.join(updater.ccuRoot(), 'backup', 'app.asar.original');
+    return path.join(runtimeDir || updater.ccuRoot(), 'backup', 'app.asar.original');
   }
   return asarPath + '.bak';
 }
@@ -846,7 +865,7 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}, optio
       asarPath + '.original',
       asarPath + '.bak',
       asarPath + '.backup',
-      asarBackupPath(asarPath)
+      asarBackupPath(asarPath, options.runtimeDir)
     ];
     let recovered = false;
     for (const backupFile of candidateBackups) {
@@ -1074,7 +1093,7 @@ async function patchAsar(asarPath, extensionDir, beforeRewrite = () => {}, optio
 
   // Backup original asar once. On macOS keep it out of the signed bundle (the 200+ MB file would
   // otherwise sit inside Claude.app and be re-signed along with it).
-  const backupAsar = asarBackupPath(asarPath);
+  const backupAsar = asarBackupPath(asarPath, options.runtimeDir);
   if (!fs.existsSync(backupAsar)) {
     fs.mkdirSync(path.dirname(backupAsar), { recursive: true });
     const origCandidate = asarPath + '.original';
@@ -1247,8 +1266,8 @@ function readExtensionVersion(extensionDir) {
   return null;
 }
 
-function installUserRuntime(extensionDir) {
-  const root = updater.ccuRoot();
+function installUserRuntime(extensionDir, options = {}) {
+  const root = options.root || updater.ccuRoot();
   const destExtension = updater.extensionDir(root);
   const destRuntime = updater.runtimeDir(root);
 
@@ -2066,20 +2085,85 @@ function finalizeMacHealInstall({
   return { ok: true };
 }
 
+function safeRealpath(targetPath, realpathFn = fs.realpathSync) {
+  const resolved = path.resolve(targetPath);
+  try {
+    return realpathFn(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function resolveHealOverrides({
+  appPath = null,
+  allowReal = false,
+  env = process.env,
+  homedir = os.homedir(),
+  realpath = fs.realpathSync,
+} = {}) {
+  if (!appPath) {
+    return {
+      ok: true,
+      enabled: false,
+      appPath: null,
+      runtimeDir: null,
+      assumeNotRunning: false,
+      forceVerifyFail: null,
+    };
+  }
+
+  const resolvedAppPath = path.resolve(appPath);
+  const canonicalAppPath = safeRealpath(resolvedAppPath, realpath);
+  const realTargets = [
+    '/Applications/Claude.app',
+    path.join(homedir, 'Applications', 'Claude.app'),
+  ];
+  const forbidden = new Set();
+  for (const target of realTargets) {
+    const resolvedTarget = path.resolve(target);
+    forbidden.add(resolvedTarget.toLowerCase());
+    forbidden.add(safeRealpath(resolvedTarget, realpath).toLowerCase());
+  }
+
+  const isRealTarget = forbidden.has(resolvedAppPath.toLowerCase()) || forbidden.has(canonicalAppPath.toLowerCase());
+  if (isRealTarget && !allowReal) {
+    return {
+      ok: false,
+      enabled: true,
+      appPath: resolvedAppPath,
+      error: `Refusing to run --heal --app-path against real Claude.app (${resolvedAppPath}). Pass --i-know-this-is-real to override.`,
+    };
+  }
+
+  return {
+    ok: true,
+    enabled: true,
+    appPath: resolvedAppPath,
+    runtimeDir: env && env.CCU_RUNTIME_DIR ? path.resolve(env.CCU_RUNTIME_DIR) : null,
+    assumeNotRunning: !!(env && env.CCU_ASSUME_NOT_RUNNING === '1'),
+    forceVerifyFail: env && env.CCU_FORCE_VERIFY_FAIL ? String(env.CCU_FORCE_VERIFY_FAIL).trim() : null,
+  };
+}
+
 async function installMacDesktop(extensionDir, options = {}) {
   const healMode = !!options.healMode;
   const checkRunning = options.isClaudeRunning || isClaudeRunning;
   if (healMode && checkRunning({ healMode: true })) throw new ClaudeRunningError();
   // Local-testing installers (install-v2) patch whatever Claude Desktop is already installed:
   // no release feed lookup, no download, no version comparison.
-  const skipVersionCheck = process.env.CCU_SKIP_VERSION_CHECK === '1' || healMode;
-  let appPath = MAC_APP_PATHS.find(p => fs.existsSync(p));
+  const appPathOverride = options.appPath || null;
+  const redirected = !!appPathOverride;
+  const skipVersionCheck = process.env.CCU_SKIP_VERSION_CHECK === '1' || healMode || redirected;
+  let appPath = appPathOverride || MAC_APP_PATHS.find(p => fs.existsSync(p));
   if (!appPath) {
     if (skipVersionCheck) {
       throw new Error('No existing Claude Desktop found. This installer patches the installed app and does not download one.');
     }
     try { fs.accessSync('/Applications', fs.constants.W_OK); appPath = MAC_APP_PATHS[0]; }
     catch { appPath = MAC_APP_PATHS[1]; }
+  }
+  if (redirected && !fs.existsSync(appPath)) {
+    throw new Error(`Target app bundle not found at ${appPath}`);
   }
   const release = skipVersionCheck ? null : await getMacDownloadUrl();
   const parent = path.dirname(appPath);
@@ -2113,7 +2197,11 @@ async function installMacDesktop(extensionDir, options = {}) {
       execFileSync('/usr/bin/ditto', [appPath, candidate]);
     }
     const asar = path.join(candidate, asarRelative);
-    const { alreadyPatched } = await patchAsar(asar, extensionDir);
+    const { alreadyPatched } = await patchAsar(asar, extensionDir, () => {}, {
+      healMode,
+      isClaudeRunning: checkRunning,
+      runtimeDir: options.runtimeDir || null,
+    });
     if (!alreadyPatched) {
       const oldHash = updateInfoPlistHash(candidate, asar);
       patchElectronIntegrityDigest(candidate, oldHash);
@@ -2142,7 +2230,7 @@ async function installMacDesktop(extensionDir, options = {}) {
       }
     }
     try {
-      installUserRuntime(extensionDir);
+      installUserRuntime(extensionDir, options.runtimeDir ? { root: options.runtimeDir } : {});
     } catch (error) {
       if (!alreadyPatched) {
         fs.renameSync(appPath, candidate);
@@ -2150,9 +2238,33 @@ async function installMacDesktop(extensionDir, options = {}) {
       }
       throw error;
     }
-    clearServiceWorkerCache();
+    if (redirected) {
+      console.log('Skipping Service Worker cache clear (--app-path mode).');
+    } else {
+      clearServiceWorkerCache();
+    }
     if (!alreadyPatched) {
       if (healMode) {
+        const forceFail = redirected ? options.forceVerifyFail : null;
+        const notifyFn = redirected
+          ? (title, message) => {
+            const line = `[notify suppressed] ${title}: ${message}`;
+            if (typeof options.notifyLogger === 'function') options.notifyLogger('info', line);
+            console.log(line);
+          }
+          : (options.notifyFn || notify);
+        const cleanupFn = redirected
+          ? () => { console.log('Skipping macOS leftovers/LaunchAgent cleanup (--app-path mode).'); }
+          : (options.cleanupFn || cleanupMacLeftovers);
+        const checkPatchFn = forceFail === 'marker'
+          ? () => ({ state: 'stale', details: 'forced failure via CCU_FORCE_VERIFY_FAIL=marker' })
+          : (options.checkPatchFn || checkPatch);
+        const readPlistHashFn = forceFail === 'plist-integrity'
+          ? () => '0'.repeat(64)
+          : (options.readPlistHashFn || readInfoPlistHash);
+        const codesignFn = forceFail === 'codesign'
+          ? () => ({ status: 1 })
+          : options.codesignFn;
         finalizeMacHealInstall({
           appPath,
           asarPath: path.join(appPath, asarRelative),
@@ -2160,12 +2272,16 @@ async function installMacDesktop(extensionDir, options = {}) {
           stage,
           exists,
           expectedPatchVersion: options.patchVersion || PATCH_VERSION,
-          checkPatchFn: options.checkPatchFn || checkPatch,
-          readPlistHashFn: options.readPlistHashFn || readInfoPlistHash,
+          checkPatchFn,
+          readPlistHashFn,
           computeHashFn: options.computeHashFn || computeAsarHeaderHash,
-          codesignFn: options.codesignFn,
-          notifyFn: options.notifyFn || notify,
-          cleanupFn: options.cleanupFn || cleanupMacLeftovers,
+          codesignFn,
+          notifyFn,
+          cleanupFn,
+          logError: (msg) => {
+            if (typeof options.notifyLogger === 'function') options.notifyLogger('error', msg);
+            console.error(msg);
+          },
         });
       } else {
         const selfTest = await launchSelfTest(appPath);
@@ -2537,15 +2653,33 @@ if (require.main === module) {
 
   (async () => {
     if (cmd === '--heal') {
-      const root = updater.ccuRoot();
+      const overrides = resolveHealOverrides({
+        appPath: flag('--app-path'),
+        allowReal: allArgs.includes('--i-know-this-is-real'),
+        env: process.env,
+        homedir: os.homedir(),
+      });
+      if (!overrides.ok) {
+        console.error(overrides.error);
+        process.exit(1);
+        return;
+      }
+      const root = (overrides.enabled && overrides.runtimeDir) ? overrides.runtimeDir : updater.ccuRoot();
       const storedExt = updater.extensionDir(root);
       const healExtDir = fs.existsSync(storedExt) ? storedExt : __dirname;
       const dryRun = allArgs.includes('--dry-run');
       const healLogger = dryRun ? null : createHealLogger({ logPath: path.join(root, 'logs', 'heal.log') });
-      const healIsClaudeRunning = (opts = {}) => isClaudeRunning({ healMode: true, logger: healLogger, ...opts });
+      const healIsClaudeRunning = (opts = {}) => {
+        if (overrides.enabled && overrides.assumeNotRunning) {
+          if (typeof healLogger === 'function') healLogger('info', 'CCU_ASSUME_NOT_RUNNING=1 (--app-path mode): treating Claude as not running');
+          return false;
+        }
+        return isClaudeRunning({ healMode: true, logger: healLogger, ...opts });
+      };
+      const asarArg = flag('--asar') || (overrides.enabled ? path.join(overrides.appPath, 'Contents', 'Resources', 'app.asar') : null);
       const result = await runHeal({
         root,
-        asarPath: flag('--asar'),
+        asarPath: asarArg,
         dryRun,
         expectedPatchVersion: PATCH_VERSION,
         platform: os.platform(),
@@ -2556,7 +2690,16 @@ if (require.main === module) {
           const prevSkip = process.env.CCU_SKIP_VERSION_CHECK;
           process.env.CCU_SKIP_VERSION_CHECK = '1';
           try {
-            await cmdInstall(healExtDir, { withHeal: false, quiet: true, healMode: true, isClaudeRunning: healIsClaudeRunning });
+            await cmdInstall(healExtDir, {
+              withHeal: false,
+              quiet: true,
+              healMode: true,
+              isClaudeRunning: healIsClaudeRunning,
+              appPath: overrides.enabled ? overrides.appPath : null,
+              runtimeDir: (overrides.enabled && overrides.runtimeDir) ? overrides.runtimeDir : null,
+              notifyLogger: healLogger,
+              forceVerifyFail: overrides.enabled ? overrides.forceVerifyFail : null,
+            });
           } finally {
             if (prevSkip === undefined) delete process.env.CCU_SKIP_VERSION_CHECK;
             else process.env.CCU_SKIP_VERSION_CHECK = prevSkip;
@@ -2611,7 +2754,7 @@ if (require.main === module) {
         console.log(`Usage:
   node desktop-injector.js install [extensionDir] [--with-heal]
   node desktop-injector.js patch   [extensionDir] [--with-heal]
-  node desktop-injector.js --heal  [--dry-run] [--asar <path>]
+  node desktop-injector.js --heal  [--dry-run] [--asar <path>] [--app-path <path>] [--i-know-this-is-real]
   node desktop-injector.js unpatch
   node desktop-injector.js update  <package.zip> [--sha256 <hash>] [--version <version>]
   node desktop-injector.js check
@@ -2666,5 +2809,6 @@ module.exports = {
   ClaudeRunningError,
   verifyMacHealStatic,
   finalizeMacHealInstall,
+  resolveHealOverrides,
   notify
 };
