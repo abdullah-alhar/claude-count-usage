@@ -101,9 +101,15 @@ Check the Claude version, patch marker, ASAR header hash against Info.plist, cod
 
 The installer, healer, doctor and updater are also available as one stdlib-only static Go binary at `./cmd/ccu`. It embeds the same extension, heal, updater and wrapper payload files as the Node installer and supports the same command names (`install`, `patch`, `unpatch`, `check`, `locate`, `doctor`, `delete`, `update`, `--heal`, `--heal-status`, `status`, `enable-heal`, `disable-heal`, `--enable-heal-only`, `--disable-heal`). Node.js remains required for the registered self-heal agent and installer scripts unless `CCU_NODE_PATH` points to a Node executable.
 
+For releases built with the Go workflow, download `ccu-darwin-arm64` (Apple Silicon), `ccu-darwin-amd64` (Intel Mac), `ccu-windows-amd64.exe` or `ccu-windows-arm64.exe` from [Releases](https://github.com/abdullah-alhar/claude-count-usage/releases). Compare its SHA-256 with `ccu-checksums.txt`. On macOS, give the downloaded file execute permission with `chmod +x`. The CLI is a separate download. In-app updates replace the tracker and runtime only.
+
+To build from source, regenerate the embedded payload first. These steps replace the generated files under `payload/files`.
+
 ```sh
+npm run build
+go run ./cmd/genpayload . payload/files
 go build -o ccu ./cmd/ccu
-go test -count=1 ./internal/... ./payload ./cmd/...
+npm run test:go
 ```
 
 Cross-compile targets: `GOOS=darwin GOARCH=arm64`, `GOOS=darwin GOARCH=amd64`, `GOOS=windows GOARCH=amd64`, `GOOS=windows GOARCH=arm64`.
@@ -117,7 +123,13 @@ On Windows, the Go launchers and Windows-specific paths (`rename` retry, UTF-16L
 
 ## Building an update
 
-`scripts/build-package.js` builds `ccu-extension.zip`, `scripts/build-migration-installers.sh` builds the two graphical installer ZIPs, and `scripts/make-manifest.js` writes `latest.json` for existing updaters. Run the Release workflow manually to build and publish a release, or push a matching `v*` tag. Either path verifies the local package and the digests GitHub reports for the uploaded assets before publishing.
+`scripts/build-package.js` builds `ccu-extension.zip`, `scripts/build-migration-installers.sh` builds the two graphical installer ZIPs, and `scripts/make-manifest.js` writes `latest.json` for existing updaters. `bash scripts/build-go-release.sh` refreshes the payload and builds all four CLI downloads and their checksums.
+
+Run `npm run set-version -- 2.0.2` (substitute the next stable version) and include all three version files in the change. When it reaches `main`, Release runs CI, checks published releases, and creates a missing `vX.Y.Z` tag at the tested commit for a newer version. A matching protected tag push or manual Release run on `main` can retry a failed build. Existing tags must point to the tested commit. Published versions and downgrades are skipped. A matching draft can be retried. The workflow signs the update, checks the uploaded asset digests and publishes it as latest for the existing update checker.
+
+Protect `main` and allow it in the GitHub `release` environment. The workflow needs `CCU_RELEASE_PRIVATE_KEY`, contents write permission for publication and permission to create version tags under repository rules. If tag creation is restricted, an authorized maintainer can push the matching protected tag. Environment review requirements still apply.
+
+CI uses synthetic macOS app bundles to test archive patching, integrity, ad-hoc signing, static heal verification and restoration. Before relying on live installs, validate installation, launch, update, LaunchAgent repair and uninstall on disposable Intel and Apple Silicon Macs with Claude Desktop.
 
 ## Features
 
