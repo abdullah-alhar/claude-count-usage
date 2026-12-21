@@ -21,28 +21,30 @@ import (
 )
 
 const usageText = `Usage:
-  node desktop-injector.js install [extensionDir] [--with-heal] [--print-only]
-  node desktop-injector.js patch   [extensionDir] [--with-heal] [--print-only]
-  node desktop-injector.js --heal  [--dry-run] [--asar <path>] [--app-path <path>] [--i-know-this-is-real]
-  node desktop-injector.js doctor
-  node desktop-injector.js --heal-status
-  node desktop-injector.js --enable-heal-only [--print-only]
-  node desktop-injector.js --disable-heal [--purge] [--print-only]
-  node desktop-injector.js unpatch
-  node desktop-injector.js update  <package.zip> [--sha256 <hash>] [--version <version>]
-  node desktop-injector.js check
-  node desktop-injector.js locate
-  node desktop-injector.js delete`
+  ccu install [extensionDir] [--with-heal] [--print-only]
+  ccu patch   [extensionDir] [--with-heal] [--print-only]
+  ccu --heal  [--dry-run] [--asar <path>] [--app-path <path>] [--i-know-this-is-real]
+  ccu doctor
+  ccu --heal-status
+  ccu --enable-heal-only [--print-only]
+  ccu --disable-heal [--purge] [--print-only]
+  ccu unpatch
+  ccu update  <package.zip> [--sha256 <hash>] [--version <version>]
+  ccu check
+  ccu locate
+  ccu delete`
 
 // App holds all injectable dependencies and output streams for the CLI actions.
 type App struct {
-	Platform  string
-	Arch      string
-	Home      string
-	SourceDir string
-	Out       io.Writer
-	Err       io.Writer
-	Runner    platform.Runner
+	NativeAgent string
+	agentErr    error
+	Platform    string
+	Arch        string
+	Home        string
+	SourceDir   string
+	Out         io.Writer
+	Err         io.Writer
+	Runner      platform.Runner
 
 	HTTPClient *http.Client
 
@@ -75,10 +77,13 @@ type App struct {
 
 // NewHost creates an App wired to the current machine and the materialized payload source dir.
 func NewHost(sourceDir string) *App {
+	self, err := os.Executable()
 	return &App{
-		Platform:  platform.DefaultPlatform(),
-		Arch:      runtime.GOARCH,
-		SourceDir: sourceDir,
+		agentErr:    err,
+		NativeAgent: self,
+		Platform:    platform.DefaultPlatform(),
+		Arch:        runtime.GOARCH,
+		SourceDir:   sourceDir,
 	}
 }
 
@@ -329,11 +334,15 @@ func (a *App) enableHealScheduler(printOnly, selfCheck, allowUntested bool) (hea
 	if a.Platform != "darwin" && !(a.Platform == "win32" && allowUntested) {
 		return heal.EnableResult{}, fmt.Errorf("Enabling heal scheduler requires macOS LaunchAgents. Windows support is untested; pass --i-know-this-is-untested to continue.")
 	}
+	if a.agentErr != nil {
+		return heal.EnableResult{}, fmt.Errorf("locate native agent: %w", a.agentErr)
+	}
 	return heal.EnableHealScheduler(heal.EnableOptions{
 		Platform:      a.Platform,
 		Home:          a.Home,
 		Root:          a.ccuRoot(),
 		SourceDir:     a.SourceDir,
+		NativeAgent:   a.NativeAgent,
 		PrintOnly:     printOnly,
 		SelfCheck:     selfCheck,
 		AllowUntested: allowUntested,
@@ -398,11 +407,15 @@ func (a *App) runHealStatus() (int, error) {
 }
 
 func (a *App) runManageHeal(command string, allArgs []string) (int, error) {
+	if command != "--disable-heal" && a.agentErr != nil {
+		return 1, fmt.Errorf("locate native agent: %w", a.agentErr)
+	}
 	err := heal.ManageHealAgent(command, heal.ManageOptions{
 		Platform:      a.Platform,
 		Home:          a.Home,
 		Root:          a.ccuRoot(),
 		SourceDir:     a.SourceDir,
+		NativeAgent:   a.NativeAgent,
 		PrintOnly:     sliceContains(allArgs, "--print-only"),
 		Purge:         sliceContains(allArgs, "--purge"),
 		AllowUntested: sliceContains(allArgs, "--i-know-this-is-untested"),
@@ -433,7 +446,7 @@ func (a *App) runHealCLI(allArgs []string, flagValue func(string, string) string
 		root = overrides.RuntimeDir
 	}
 	storedExt := locate.ExtensionDir(root)
-	fromAgent := filepath.Base(a.SourceDir) == "heal-agent"
+	fromAgent := filepath.Base(a.SourceDir) == "heal-agent" || filepath.Dir(a.NativeAgent) == filepath.Join(root, "heal-agent")
 	healExtDir := a.SourceDir
 	if fromAgent || pathExists(storedExt) {
 		healExtDir = storedExt
@@ -473,6 +486,13 @@ func (a *App) runHealCLI(allArgs []string, flagValue func(string, string) string
 		InstallFn: func(*locate.Install) error {
 			if fromAgent && !pathExists(filepath.Join(storedExt, "manifest.json")) {
 				return fmt.Errorf("Missing installed payload at %s", storedExt)
+			}
+			if fromAgent && a.NativeAgent != "" {
+				for _, name := range update.RuntimeFiles {
+					if !pathExists(filepath.Join(locate.RuntimeDir(root), name)) {
+						return fmt.Errorf("missing installed runtime %s; reinstall before repair", name)
+					}
+				}
 			}
 			prevSkip, hadPrevSkip := a.lookupEnv("CCU_SKIP_VERSION_CHECK")
 			_ = a.setenv("CCU_SKIP_VERSION_CHECK", "1")
@@ -521,13 +541,11 @@ func (a *App) Run(args []string) int {
 	a.ensureDefaults()
 	cmd := ""
 	arg1 := ""
-	var rest []string
 	if len(args) > 0 {
 		cmd = args[0]
 	}
 	if len(args) > 1 {
 		arg1 = args[1]
-		rest = args[2:]
 	}
 	extDir := a.SourceDir
 	if arg1 != "" && !strings.HasPrefix(arg1, "--") {
@@ -535,7 +553,7 @@ func (a *App) Run(args []string) int {
 	}
 	withHeal := sliceContains(args, "--with-heal")
 	printOnly := sliceContains(args, "--print-only")
-	macWorker := a.Platform == "darwin" && sliceContains(rest, "--mac-install-worker")
+	macWorker := a.Platform == "darwin" && sliceContains(args, "--mac-install-worker")
 	flagValue := func(name, fallback string) string {
 		for i, arg := range args {
 			if arg == name {
@@ -560,7 +578,7 @@ func (a *App) Run(args []string) int {
 		canonical = "--heal"
 	}
 
-	code, err := a.dispatch(cmd, canonical, arg1, rest, extDir, withHeal, printOnly, macWorker, args, flagValue)
+	code, err := a.dispatch(cmd, canonical, arg1, extDir, withHeal, printOnly, macWorker, args, flagValue)
 	if err != nil {
 		fmt.Fprintf(a.errOut(), "\n❌ Error: %s\n", err.Error())
 		return 1
@@ -568,7 +586,7 @@ func (a *App) Run(args []string) int {
 	return code
 }
 
-func (a *App) dispatch(cmd, canonical, arg1 string, rest []string, extDir string, withHeal, printOnly, macWorker bool, allArgs []string, flagValue func(string, string) string) (int, error) {
+func (a *App) dispatch(cmd, canonical, arg1, extDir string, withHeal, printOnly, macWorker bool, allArgs []string, flagValue func(string, string) string) (int, error) {
 	if canonical == "doctor" {
 		return a.runDoctor()
 	}
@@ -594,6 +612,9 @@ func (a *App) dispatch(cmd, canonical, arg1 string, rest []string, extDir string
 		if withHeal {
 			extraArgs = append(extraArgs, "--with-heal")
 		}
+		if cmd == "patch" && sliceContains(allArgs, "--launch") {
+			extraArgs = append(extraArgs, "--launch")
+		}
 		status, err := a.runMacInstaller(cmd, extDir, extraArgs)
 		if err != nil {
 			a.errorLine(fmt.Sprintf("Claude Count Usage %s failed: %s", cmd, err.Error()))
@@ -618,7 +639,7 @@ func (a *App) dispatch(cmd, canonical, arg1 string, rest []string, extDir string
 		}); err != nil {
 			return 0, err
 		}
-		if sliceContains(rest, "--launch") {
+		if sliceContains(allArgs, "--launch") {
 			if err := a.launchClaude(); err != nil {
 				return 0, err
 			}

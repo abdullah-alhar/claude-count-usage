@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/abdullah-alhar/claude-count-usage/internal/asar"
+	"github.com/abdullah-alhar/claude-count-usage/internal/locate"
 )
 
 func testRepoRoot(t *testing.T) string {
@@ -1091,7 +1092,13 @@ const events = [];
 func TestClearServiceWorkerCacheParity(t *testing.T) {
 	repo := testRepoRoot(t)
 	setup := func(home string) {
-		claude := filepath.Join(home, "Library", "Application Support", "Claude")
+		claude := filepath.Join(home, ".config", "Claude")
+		switch locate.DefaultPlatform() {
+		case "darwin":
+			claude = filepath.Join(home, "Library", "Application Support", "Claude")
+		case "win32":
+			claude = filepath.Join(home, "AppData", "Roaming", "Claude")
+		}
 		writeTestString(t, filepath.Join(claude, "Service Worker", "Cache", "data"), "sw")
 		writeTestString(t, filepath.Join(claude, "Partitions", "p1", "Service Worker", "data"), "p1")
 		writeTestString(t, filepath.Join(claude, "Partitions", "p2", "Service Worker", "data"), "p2")
@@ -1116,7 +1123,7 @@ process.stdout.write(JSON.stringify({ cleared, snapshot: snapshot(cfg.home) }));
 	nodeTmp := t.TempDir()
 	cmd := exec.Command("node", "-e", script, repo, string(cfgJSON))
 	cmd.Env = append(os.Environ(),
-		"HOME="+nodeHome, "USERPROFILE="+nodeHome,
+		"HOME="+nodeHome, "USERPROFILE="+nodeHome, "APPDATA="+filepath.Join(nodeHome, "AppData", "Roaming"),
 		"TMPDIR="+nodeTmp, "TMP="+nodeTmp, "TEMP="+nodeTmp,
 		"NODE_NO_WARNINGS=1",
 	)
@@ -1136,7 +1143,7 @@ process.stdout.write(JSON.stringify({ cleared, snapshot: snapshot(cfg.home) }));
 	}
 	goHome := filepath.Join(t.TempDir(), "home")
 	setup(goHome)
-	cleared := ClearServiceWorkerCache(ClearCacheOptions{Platform: "darwin", Home: goHome})
+	cleared := ClearServiceWorkerCache(ClearCacheOptions{Home: goHome, Env: func(string) string { return "" }})
 	toRelative := func(home string, paths []string) []string {
 		out := make([]string, len(paths))
 		for i, p := range paths {
@@ -1225,5 +1232,27 @@ func TestNormalizeShaAndSha256File(t *testing.T) {
 		if out := NormalizeSha(input); out != expected {
 			t.Fatalf("NormalizeSha(%q) = %q, want %q", input, out, expected)
 		}
+	}
+}
+
+func TestRuntimeSyntax(t *testing.T) {
+	pkg := makeValidPackage(t, t.TempDir(), "1.0.0")
+	for _, name := range RuntimeFiles {
+		data, err := os.ReadFile(filepath.Join(testRepoRoot(t), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestString(t, filepath.Join(pkg, "runtime", name), string(data))
+	}
+	if _, err := ValidatePackageDir(pkg, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range RuntimeFiles {
+		file := filepath.Join(pkg, "runtime", name)
+		writeTestString(t, file, "const broken = ;")
+		if _, err := ValidatePackageDir(pkg, ""); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		writeTestString(t, file, "throw Error('must not execute');")
 	}
 }

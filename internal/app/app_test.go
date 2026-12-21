@@ -254,7 +254,7 @@ func TestRunDispatchUsageAndAliases(t *testing.T) {
 		if code := f.app.Run([]string{"bogus"}); code != 1 {
 			t.Fatalf("expected unknown command exit 1, got %d", code)
 		}
-		if !strings.Contains(f.out.String(), "node desktop-injector.js delete") {
+		if !strings.Contains(f.out.String(), "ccu delete") {
 			t.Fatalf("expected usage output for unknown command, got %q", f.out.String())
 		}
 	})
@@ -324,7 +324,7 @@ func TestRunDispatchUsageAndAliases(t *testing.T) {
 		if code := w.app.Run([]string{"--disable-heal", "--print-only", "--i-know-this-is-untested"}); code != 0 {
 			t.Fatalf("expected acknowledged win32 disable preview exit 0, got %d (err=%s)", code, w.errOut.String())
 		}
-		if !strings.Contains(w.out.String(), "No heal LaunchAgent registered.") {
+		if !strings.Contains(w.out.String(), "Would unregister ClaudeCountUsage-Heal scheduled tasks") {
 			t.Fatalf("unexpected disable preview %q", w.out.String())
 		}
 	})
@@ -705,4 +705,18 @@ func TestEnableDisableHealPreviews(t *testing.T) {
 			t.Fatalf("print-only must leave agent dir: %v", err)
 		}
 	})
+}
+
+func TestNativeHostPreviewWithoutNode(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CCU_NODE_PATH", "")
+	a := NewHost(t.TempDir())
+	a.Platform = "darwin"
+	a.Home = t.TempDir()
+	var output bytes.Buffer
+	a.Out = &output
+	a.Err = &output
+	if a.Run([]string{"install", "--with-heal", "--print-only"}) != 0 || !strings.Contains(output.String(), "Native agent:") || strings.Contains(output.String(), "desktop-injector.js") {
+		t.Fatal(output.String())
+	}
 }

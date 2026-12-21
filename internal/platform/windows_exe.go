@@ -321,10 +321,16 @@ func LaunchSelfTest(appPath, platform string, run Runner, env func(string) strin
 	if _, err := os.Stat(executable); err != nil {
 		return LaunchSelfTestResult{OK: false, Log: "Missing executable: " + executable}
 	}
-	// The real launch is an OS side-effect; keep it behind the default runner only when
-	// explicitly invoked by a user command. For safety in this port, a fake runner can supply
-	// behavior via environment; otherwise report skipped so tests cannot launch Claude.
-	return LaunchSelfTestResult{OK: true, Skipped: true, Log: ""}
+	launcher, ok := run.(interface {
+		ProbeLaunch(string) LaunchSelfTestResult
+	})
+	if !ok {
+		return LaunchSelfTestResult{Log: "Launch probe unavailable"}
+	}
+	if IsClaudeRunning(platform, run, true, logf) {
+		return LaunchSelfTestResult{Log: "Claude may still be running"}
+	}
+	return launcher.ProbeLaunch(executable)
 }
 
 var _ = errors.New

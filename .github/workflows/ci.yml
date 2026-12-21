@@ -1,10 +1,12 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -12,17 +14,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [macos-15, macos-15-intel, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.25.x'
           cache: false
@@ -31,7 +33,42 @@ jobs:
         run: node scripts/build-dataclasses.js
 
       - name: Run test suite
-        run: npm test
+        shell: bash
+        run: |
+          export HOME="$(mktemp -d)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export USERPROFILE="$(cygpath -w "$HOME")"
+            export APPDATA="$USERPROFILE/AppData/Roaming" LOCALAPPDATA="$USERPROFILE/AppData/Local"
+          fi
+          npm test
+
+      - name: Regenerate embedded Go payload
+        run: go run ./cmd/genpayload . payload/files
+
+      - name: Run Go and Node parity tests
+        if: runner.os != 'Windows'
+        run: npm run test:go
+        env:
+          HOME: ${{ runner.temp }}
+
+      - name: Test graphical installer consent
+        if: runner.os != 'Linux'
+        run: go test -tags ccu_gui ./cmd/ccu
+
+      - name: Build native CLI
+        run: go build -o dist/ccu-native ./cmd/ccu
+
+      - name: Test Windows payload generation
+        if: runner.os == 'Windows'
+        run: go test -count=1 ./internal/payloadgen ./cmd/genpayload ./payload
+
+      - name: Cross-build Go release assets
+        if: matrix.os == 'macos-15'
+        run: |
+          bash scripts/build-native-installers.sh
+          cd dist
+          shasum -a 256 -c ccu-checksums.txt
+          shasum -a 256 -c ccu-native-checksums.txt
 
       - name: Build the update package
         run: node scripts/build-package.js

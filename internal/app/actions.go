@@ -92,6 +92,9 @@ func (a *App) cmdInstall(extensionDir string, options InstallOptions) error {
 		a.closeRunningClaude()
 	}
 	install := a.locateClaude()
+	if healMode && (install == nil || install.Protected) {
+		return errors.New("scheduled repair requires an existing writable installation")
+	}
 	if install != nil && install.Platform == "win32" && install.Protected {
 		a.println("Detected MSIX installation in WindowsApps (protected by system permissions).")
 		a.println("Setting up editable portable Claude Desktop in AppData...")
@@ -163,7 +166,9 @@ func (a *App) cmdInstall(extensionDir string, options InstallOptions) error {
 		return err
 	}
 	var healHelpers []patch.HealHelper
-	if healMode {
+	// A native agent can outlive the embedded runtime. Preserve the installed
+	// scripts so a scheduled repair cannot roll back a signed in-app update.
+	if healMode && a.NativeAgent == "" {
 		healHelpers, err = patch.ReadHealRuntimeHelpers(a.SourceDir)
 		if err != nil {
 			return err
@@ -480,7 +485,9 @@ func (a *App) installMacDesktop(extensionDir string, options InstallOptions) err
 		}
 	}
 	var healHelpers []patch.HealHelper
-	if healMode {
+	// A native agent can outlive the embedded runtime. Preserve the installed
+	// scripts so a scheduled repair cannot roll back a signed in-app update.
+	if healMode && a.NativeAgent == "" {
 		healHelpers, err = patch.ReadHealRuntimeHelpers(a.SourceDir)
 		if err != nil {
 			if !patchResult.AlreadyPatched {
@@ -597,10 +604,11 @@ func (a *App) installMacDesktop(extensionDir string, options InstallOptions) err
 				return err
 			}
 		} else {
-			selfTest := a.selfTest(appPath)
-			if options.SelfTestFn != nil {
-				selfTest = options.SelfTestFn(appPath)
+			testLaunch := options.SelfTestFn
+			if testLaunch == nil {
+				testLaunch = a.selfTest
 			}
+			selfTest := testLaunch(appPath)
 			if !selfTest.OK {
 				failedApp := filepath.Join(stage, "failed.app")
 				_ = os.Rename(appPath, failedApp)
@@ -732,7 +740,7 @@ func (a *App) cmdLocate() int {
 
 func (a *App) cmdUpdate(zipPath, sha, version string) error {
 	if zipPath == "" || !pathExists(zipPath) {
-		return errors.New("Usage: desktop-injector.js update <package.zip> [--sha256 <hash>] [--version <version>]")
+		return errors.New("Usage: ccu update <package.zip> [--sha256 <hash>] [--version <version>]")
 	}
 	applyFn := a.ApplyUpdateFn
 	if applyFn == nil {

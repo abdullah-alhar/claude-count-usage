@@ -303,9 +303,9 @@ test('--with-heal --print-only registers nothing, writes no files, and runs zero
   assert.match(output, /Node path: \/opt\/homebrew\/bin\/node/);
   assert.match(output, /launchctl unload /);
   assert.match(output, /launchctl load /);
-  assert.match(output, /heal\/check\.js/);
-  assert.match(output, /heal\/runner\.js/);
-  assert.match(output, /heal\/scheduler\.js/);
+  for (const file of ['check.js', 'runner.js', 'scheduler.js']) {
+    assert.ok(output.includes(path.join('heal', file)), file);
+  }
   assert.match(output, /<key>ProgramArguments<\/key>/);
 });
 

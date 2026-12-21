@@ -131,7 +131,14 @@ func CheckHealCopy(plan *RegistrationPlan, run platform.Runner) error {
 	defer os.Remove(cwd)
 	args := []string{plan.ScriptPath, "--heal", "--dry-run"}
 	var res platform.RunResult
-	if opt, ok := run.(platform.OptionRunner); ok {
+	if plan.NodePath == "" {
+		args = args[1:]
+		if opt, ok := run.(platform.OptionRunner); ok {
+			res = opt.RunWithOptions(plan.ScriptPath, args, platform.RunOptions{Cwd: cwd})
+		} else {
+			res = run.Run(plan.ScriptPath, args, nil)
+		}
+	} else if opt, ok := run.(platform.OptionRunner); ok {
 		res = opt.RunWithOptions(plan.NodePath, args, platform.RunOptions{
 			Cwd:        cwd,
 			Env:        []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"},
@@ -168,6 +175,7 @@ type ManageOptions struct {
 	Root          string
 	SourceDir     string
 	NodePath      string
+	NativeAgent   string
 	Label         string
 	TaskName      string
 	PrintOnly     bool
@@ -200,7 +208,7 @@ func ManageHealAgent(command string, opts ManageOptions) error {
 	if opts.TaskName == "" {
 		opts.TaskName = WinTaskName
 	}
-	if opts.NodePath == "" {
+	if opts.NodePath == "" && opts.NativeAgent == "" {
 		opts.NodePath = DefaultNodePath(opts.Env)
 	}
 	if opts.Stdout == nil {
@@ -218,7 +226,16 @@ func ManageHealAgent(command string, opts ManageOptions) error {
 	if command == "--disable-heal" {
 		plistPath := LaunchAgentPath(opts.Home, opts.Label)
 		agent := filepath.Join(opts.Root, "heal-agent")
-		if _, err := os.Stat(plistPath); err != nil {
+		if opts.Platform == "win32" {
+			if opts.PrintOnly {
+				opts.Stdout("Would unregister " + opts.TaskName + " scheduled tasks")
+			} else {
+				res := UnregisterHealScheduler(UnregisterOptions{Platform: opts.Platform, TaskName: opts.TaskName, Run: opts.Run})
+				if !res.Removed {
+					return fmt.Errorf("could not unregister scheduled tasks")
+				}
+			}
+		} else if _, err := os.Stat(plistPath); err != nil {
 			opts.Stdout("No heal LaunchAgent registered.")
 		} else if opts.PrintOnly {
 			opts.Stdout(fmt.Sprintf(`Would run launchctl unload "%s" then delete that plist.`, plistPath))
@@ -234,19 +251,23 @@ func ManageHealAgent(command string, opts ManageOptions) error {
 				opts.Stdout("Would remove " + agent)
 				return nil
 			}
-			_ = os.RemoveAll(agent)
+			if err := os.RemoveAll(agent); err != nil {
+				return err
+			}
 			opts.Stdout("Removed heal agent: " + agent)
 		}
 		return nil
 	}
 
-	if !filepath.IsAbs(opts.NodePath) {
-		return fmt.Errorf("Node path must be absolute.")
-	}
-	info, statErr := os.Stat(opts.NodePath)
-	_, executable := IsExecutableFile(opts.NodePath)
-	if statErr != nil || !info.Mode().IsRegular() || !executable {
-		return fmt.Errorf("Node path is not executable: %s", opts.NodePath)
+	if opts.NativeAgent == "" {
+		if !filepath.IsAbs(opts.NodePath) {
+			return fmt.Errorf("Node path must be absolute.")
+		}
+		info, statErr := os.Stat(opts.NodePath)
+		_, executable := IsExecutableFile(opts.NodePath)
+		if statErr != nil || !info.Mode().IsRegular() || !executable {
+			return fmt.Errorf("Node path is not executable: %s", opts.NodePath)
+		}
 	}
 	locateFn := opts.Locate
 	if locateFn == nil {
@@ -269,7 +290,7 @@ func ManageHealAgent(command string, opts ManageOptions) error {
 	}
 	_, err := EnableHealScheduler(EnableOptions{
 		Platform: opts.Platform, Home: opts.Home, Root: opts.Root,
-		SourceDir: opts.SourceDir, NodePath: opts.NodePath,
+		SourceDir: opts.SourceDir, NodePath: opts.NodePath, NativeAgent: opts.NativeAgent,
 		Label: opts.Label, TaskName: opts.TaskName,
 		PrintOnly: opts.PrintOnly,
 		SelfCheck: true, AllowUntested: opts.AllowUntested,
@@ -285,6 +306,7 @@ type EnableOptions struct {
 	Root          string
 	SourceDir     string
 	NodePath      string
+	NativeAgent   string
 	Label         string
 	TaskName      string
 	PrintOnly     bool
@@ -321,7 +343,7 @@ func EnableHealScheduler(opts EnableOptions) (EnableResult, error) {
 	if opts.Root == "" {
 		opts.Root = locate.CcuRoot(opts.Platform, opts.Home, opts.Env)
 	}
-	if opts.NodePath == "" {
+	if opts.NodePath == "" && opts.NativeAgent == "" {
 		opts.NodePath = DefaultNodePath(opts.Env)
 	}
 	if opts.Stdout == nil {
@@ -332,14 +354,19 @@ func EnableHealScheduler(opts EnableOptions) (EnableResult, error) {
 	}
 	plan, err := BuildHealRegistrationPlan(PlanOptions{
 		Platform: opts.Platform, SourceDir: opts.SourceDir, Root: opts.Root,
-		NodePath: opts.NodePath, Home: opts.Home, Label: opts.Label,
+		NativeAgent: opts.NativeAgent, NodePath: opts.NodePath, Home: opts.Home, Label: opts.Label,
 		TaskName: opts.TaskName, Env: opts.Env,
 	})
 	if err != nil {
 		return EnableResult{}, err
 	}
+	if opts.NativeAgent != "" {
+		opts.SelfCheck = true
+	}
 	if opts.PrintOnly {
-		if opts.SelfCheck {
+		if opts.NativeAgent != "" {
+			opts.Stdout(fmt.Sprintf("After copying, before registration: %q --heal --dry-run", plan.ScriptPath))
+		} else if opts.SelfCheck {
 			opts.Stdout(fmt.Sprintf("After copying, before registration: %q %q --heal --dry-run (isolated temporary directory)", opts.NodePath, plan.ScriptPath))
 		}
 		opts.Stdout(FormatHealRegistrationPreview(plan))
@@ -357,7 +384,7 @@ func EnableHealScheduler(opts EnableOptions) (EnableResult, error) {
 		return EnableResult{}, err
 	}
 	res, err := RegisterHealScheduler(RegisterOptions{
-		Platform: opts.Platform, NodePath: opts.NodePath, ScriptPath: plan.ScriptPath,
+		Platform: opts.Platform, NodePath: plan.NodePath, ScriptPath: plan.ScriptPath,
 		LogPath: plan.LogPath, Label: opts.Label, TaskName: opts.TaskName,
 		Homedir: opts.Home, Run: opts.Run,
 	})

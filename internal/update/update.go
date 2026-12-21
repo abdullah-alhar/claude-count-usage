@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/evanw/esbuild/pkg/api"
 
 	"github.com/abdullah-alhar/claude-count-usage/internal/asar"
 	"github.com/abdullah-alhar/claude-count-usage/internal/locate"
@@ -283,12 +286,15 @@ func ValidatePackageDir(packageDir, expectedVersion string) (*Package, error) {
 		(expectedVersion != "" && expectedVersion != version) {
 		return nil, errors.New("Update package version does not match the release")
 	}
-	// Node compiles these files with vm.Script to reject syntax errors. Go's
-	// standard library has no JavaScript parser, so this port only verifies
-	// they can be read.
+	// Parse without executing scripts or following source map URLs.
 	for _, name := range RuntimeFiles {
-		if _, err := os.ReadFile(filepath.Join(runtime, name)); err != nil {
+		src, err := os.ReadFile(filepath.Join(runtime, name))
+		if err != nil {
 			return nil, err
+		}
+		result := api.Transform(string(src), api.TransformOptions{Sourcefile: name, Loader: api.LoaderJS, LogLevel: api.LogLevelSilent})
+		if len(result.Errors) > 0 {
+			return nil, fmt.Errorf("invalid JavaScript in %s: %s", name, result.Errors[0].Text)
 		}
 	}
 	for _, name := range []string{"background.js", "bg-components/update-check.js", "content-components/settings_card.js"} {
