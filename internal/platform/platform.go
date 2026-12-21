@@ -61,6 +61,45 @@ func (ExecRunner) Run(command string, args []string, env []string) RunResult {
 	return RunResult{Stdout: out.String(), Stderr: errBuf.String(), Status: status}
 }
 
+// RunOptions carries optional process settings for commands that need a cwd or a replaced environment.
+type RunOptions struct {
+	Cwd        string
+	Env        []string
+	ReplaceEnv bool
+}
+
+// OptionRunner is implemented by runners that support cwd and environment replacement.
+type OptionRunner interface {
+	RunWithOptions(command string, args []string, opts RunOptions) RunResult
+}
+
+// RunWithOptions runs a command with cwd/environment options.
+func (ExecRunner) RunWithOptions(command string, args []string, opts RunOptions) RunResult {
+	cmd := exec.Command(command, args...)
+	if opts.Cwd != "" {
+		cmd.Dir = opts.Cwd
+	}
+	if opts.ReplaceEnv {
+		cmd.Env = opts.Env
+	} else if len(opts.Env) > 0 {
+		cmd.Env = append(os.Environ(), opts.Env...)
+	}
+	var out, errBuf bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	status := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			status = exitErr.ExitCode()
+		} else {
+			return RunResult{Stdout: out.String(), Stderr: errBuf.String(), Status: -1, Error: err}
+		}
+	}
+	return RunResult{Stdout: out.String(), Stderr: errBuf.String(), Status: status}
+}
+
 // DefaultRunner is the host command runner.
 func DefaultRunner() Runner { return ExecRunner{} }
 
