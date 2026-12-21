@@ -8,7 +8,7 @@ const test = require('node:test');
 const { resolveHealOverrides, asarBackupPath } = require('../desktop-injector.js');
 const { parseArgs } = require('../scripts/heal-simulate.js');
 
-const FAKE_HOME = '/tmp/fake-home';
+const FAKE_HOME = path.resolve('/tmp/fake-home');
 const identityRealpath = p => p;
 
 test('resolveHealOverrides ignores all env overrides when --app-path is absent', () => {
@@ -55,7 +55,7 @@ test('resolveHealOverrides refuses real Claude.app paths without --i-know-this-i
     appPath: '/tmp/symlink-to-claude',
     allowReal: false,
     homedir: FAKE_HOME,
-    realpath: p => (p === '/tmp/symlink-to-claude' ? '/Applications/Claude.app' : p),
+    realpath: p => (p === path.resolve('/tmp/symlink-to-claude') ? path.resolve('/Applications/Claude.app') : p),
     env: {},
   });
   assert.equal(symlinkRes.ok, false);
@@ -72,7 +72,7 @@ test('resolveHealOverrides allows --i-know-this-is-real override and temp paths 
   });
   assert.equal(overrideRes.ok, true);
   assert.equal(overrideRes.enabled, true);
-  assert.equal(overrideRes.appPath, '/Applications/Claude.app');
+  assert.equal(overrideRes.appPath, path.resolve('/Applications/Claude.app'));
   assert.equal(overrideRes.runtimeDir, path.resolve('/tmp/rt'));
 
   const tempRes = resolveHealOverrides({
@@ -155,7 +155,7 @@ test('resolveHealOverrides requires isolated CCU_RUNTIME_DIR when --app-path is 
     appPath: '/tmp/copy/Claude.app',
     allowReal: false,
     homedir: FAKE_HOME,
-    realpath: p => (p === '/tmp/rt-symlink' ? realRuntime : p),
+    realpath: p => (p === path.resolve('/tmp/rt-symlink') ? realRuntime : p),
     env: { CCU_RUNTIME_DIR: '/tmp/rt-symlink' },
   });
   assert.equal(symlinkRes.ok, false);
@@ -165,7 +165,7 @@ test('resolveHealOverrides requires isolated CCU_RUNTIME_DIR when --app-path is 
     appPath: '/tmp/copy/Claude.app',
     allowReal: false,
     homedir: FAKE_HOME,
-    realpath: p => (p === '/tmp/rt-sub-symlink' ? path.join(realRuntime, 'backup', 'sub') : p),
+    realpath: p => (p === path.resolve('/tmp/rt-sub-symlink') ? path.join(realRuntime, 'backup', 'sub') : p),
     env: { CCU_RUNTIME_DIR: '/tmp/rt-sub-symlink' },
   });
   assert.equal(symlinkSubRes.ok, false);
@@ -212,7 +212,7 @@ test('resolveHealOverrides requires isolated CCU_RUNTIME_DIR when --app-path is 
     appPath: '/tmp/copy/Claude.app',
     allowReal: true,
     homedir: FAKE_HOME,
-    realpath: p => (p === '/tmp/rt-sub-symlink' ? path.join(realRuntime, 'backup') : p),
+    realpath: p => (p === path.resolve('/tmp/rt-sub-symlink') ? path.join(realRuntime, 'backup') : p),
     env: { CCU_RUNTIME_DIR: '/tmp/rt-sub-symlink' },
   });
   assert.equal(overrideSymlink.ok, true);
