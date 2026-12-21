@@ -101,7 +101,7 @@ jobs:
             exit 1
           }
           ASSETS=(
-            dist/ccu-darwin-{arm64,amd64} dist/ccu-windows-{arm64,amd64}.exe dist/ccu-checksums.txt
+            dist/ccu-darwin-{arm64,amd64} dist/ccu-windows-{arm64,amd64}.exe dist/ccu-checksums.txt dist/ccu-licenses.txt
             dist/ccu-extension.zip.sig dist/ccu-installer.zip dist/install.command dist/uninstall.command
             dist/install.bat dist/uninstall.bat dist/latest.json dist/ccu-extension.zip
             dist/Mac.installer.zip dist/windows.installer.zip

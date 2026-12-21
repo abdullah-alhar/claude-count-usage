@@ -46,6 +46,7 @@ async function main() {
     ...['ccu-installer.zip', 'install.command', 'uninstall.command', 'install.bat', 'uninstall.bat'].map(name => [name, null]),
     ...binaries.map(name => [name, null]),
     ['ccu-checksums.txt', null],
+    ['ccu-licenses.txt', null],
     ['latest.json', null]
   ]) {
     const file = path.join(dist, name);
@@ -56,6 +57,9 @@ async function main() {
     assets.push({ name, browser_download_url: url, size, digest: 'sha256:' + sha256 });
   }
 
+  const notices = fs.readFileSync(path.join(dist, 'ccu-licenses.txt'), 'utf8');
+  assert.ok(notices.startsWith(fs.readFileSync(path.join(__dirname, '..', 'LICENSE.md'), 'utf8')));
+  assert.ok(notices.includes('The Go Authors.'));
   const checksums = assets.filter(asset => binaries.includes(asset.name)).map(asset => {
     assert.ok(asset.size > 0, asset.name + ' is empty');
     return asset.digest.slice('sha256:'.length) + '  ' + asset.name + '\n';
