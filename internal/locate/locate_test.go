@@ -171,7 +171,7 @@ func TestRootsAndBackupPaths(t *testing.T) {
 		}
 		return ""
 	}
-	if got := CcuRoot("darwin", "/Users/u", env); got != "/Users/u/Library/Application Support/ClaudeCountUsage" {
+	if got := CcuRoot("darwin", "/home/u", env); got != "/home/u/Library/Application Support/ClaudeCountUsage" {
 		t.Fatalf("darwin root %q", got)
 	}
 	if got := CcuRoot("win32", `C:\Users\u`, env); got != `C:\Users\u\AppData\Roaming\ClaudeCountUsage` {
@@ -180,7 +180,7 @@ func TestRootsAndBackupPaths(t *testing.T) {
 	if got := CcuRoot("linux", "/home/u", env); got != "/home/u/.cfg/ClaudeCountUsage" {
 		t.Fatalf("linux root %q", got)
 	}
-	if got := BackupPath("darwin", "/Applications/Claude.app/Contents/Resources/app.asar", "/rt", "/Users/u", env); got != "/rt/backup/app.asar.original" {
+	if got := BackupPath("darwin", "/Applications/Claude.app/Contents/Resources/app.asar", "/rt", "/home/u", env); got != "/rt/backup/app.asar.original" {
 		t.Fatalf("darwin backup %q", got)
 	}
 	if got := BackupPath("win32", `C:\Claude\resources\app.asar`, "", `C:\Users\u`, env); got != `C:\Claude\resources\app.asar.bak` {
