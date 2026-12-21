@@ -12,7 +12,7 @@ real machine.
 - [x] Stage 3 — `internal/patch` byte-for-byte patch/unpatch/extension/runtime tests
 - [x] Stage 4 — `internal/platform` darwin/windows process, signing, integrity, download, install helpers
 - [x] Stage 5 — `internal/heal` runner, lock, logger, scheduler, status, agent management
-- [ ] Stage 6 — `internal/doctor` read-only output/redaction parity
+- [x] Stage 6 — `internal/doctor` read-only output/redaction parity
 - [ ] Stage 7 — `internal/update` ZIP/checksum/Ed25519/atomic swap/state/cache + payload embedding
 - [ ] Stage 8 — `cmd/ccu` CLI wiring, README untested warning, full gate and report
 
@@ -40,7 +40,7 @@ real machine.
 
 ### Stage 2 (`8e5a418`, path-literal fix `3a9fb3d`)
 
-- Locator tests pass. Replaced `/Users/` literals in `internal/locate/locate_test.go`
+- Locator tests pass. Replaced local home-path literals in `internal/locate/locate_test.go`
   so `npm test` security scan passes on tracked files.
 
 ### Stage 3 (`cfb1173`)
@@ -66,6 +66,21 @@ real machine.
   output and file copy plan for darwin/win32, agent enable/disable/purge,
   self-check rollback, Windows untested refusal). Windows status appends the
   required "Windows support is untested on real hardware." warning.
+- Gate: `gofmt -l` clean; `go vet` clean for host, darwin/arm64, win32/amd64;
+  cross-builds ok for darwin arm64/amd64 and windows amd64/arm64;
+  `go test -count=1 ./...` ok; old go-parity command 58 `--- PASS` lines;
+  `node --check` 61 JS files; `npm test` exit 0 with temp HOME/TMPDIR;
+  real ClaudeCountUsage and LaunchAgents before/after listings identical.
+
+### Stage 6
+
+- Added `internal/doctor`: read-only doctor with Node-parity lines, tilde home
+  replacement, redaction regex order, latest crash filename, 50 log lines,
+  macOS-only unsupported message (win32 appends the untested warning).
+- Tests: six Node-oracle parity tests (healthy, degraded, unavailable probes +
+  damaged archive, crash/log redaction, unsupported platforms, missing-ASAR
+  default locator) pass. Also fixed a tracked-doc wording so the security home
+  path scan passes.
 - Gate: `gofmt -l` clean; `go vet` clean for host, darwin/arm64, win32/amd64;
   cross-builds ok for darwin arm64/amd64 and windows amd64/arm64;
   `go test -count=1 ./...` ok; old go-parity command 58 `--- PASS` lines;
