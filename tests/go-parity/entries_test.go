@@ -11,10 +11,11 @@ import (
 )
 
 type entry struct {
-	Files    map[string]entry `json:"files"`
-	Size     int              `json:"size"`
-	Offset   string           `json:"offset"`
-	Unpacked bool             `json:"unpacked"`
+	Files      map[string]entry `json:"files"`
+	Size       int              `json:"size"`
+	Offset     string           `json:"offset"`
+	Unpacked   bool             `json:"unpacked"`
+	Executable bool             `json:"executable"`
 }
 
 func (e entry) packed(body []byte) ([]byte, bool) {
