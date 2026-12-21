@@ -10,7 +10,7 @@ From the repository root with Go 1.21 or later and Node already installed, run a
 HOME="$(mktemp -d)" TMPDIR="$(mktemp -d)" GOTOOLCHAIN=local GOPROXY=off go test -count=1 -v tests/go-parity/*_test.go
 ```
 
-Expect 38 passing subtests across five groups. The old single-file command runs only the original 11 header cases. Go starts a Node reference process with a temporary home and scratch directory. It accepts no application path.
+Expect 51 passing subtests across seven groups. The old single-file command runs only the original 11 header cases. Go starts a Node reference process with a temporary home and scratch directory. It accepts no application path.
 
 | Group | Cases | Comparison |
 | --- | ---: | --- |
@@ -19,8 +19,10 @@ Expect 38 passing subtests across five groups. The old single-file command runs 
 | Synthetic repack | 4 | Entire archive, header digest, nested and unpacked entries, unchanged second Node pass |
 | Integrity table | 9 | Empty tables, entry order, JavaScript UTF-16 key sorting and hash overrides |
 | Header hash scope | 2 | Body changes leave the header hash unchanged. JSON whitespace changes it. |
+| Repack file layouts | 6 | Empty file, below/exact/above 4 MiB and two/third-chunk entries. Full bytes, patterned bytes around 4 MiB boundaries, executable metadata and the following entry |
+| Repack upgrade paths | 7 | Payload-only and earlier bootstrap keep the archive unchanged. Legacy main, changed wrapper and stale, invalid or missing marker rewrite once. Stable repeat, intact backup and untouched sidecar |
 
-The repack case invokes Node's existing patchAsar only on a fixed synthetic archive inside the test directory. Its backup and extension also live there. It injects a process check and freezes the marker timestamp. Go assembles the expected archive for this fixture, including updated offsets and per-file integrity records. It reuses the generated JavaScript bootstrap bytes as input. This checks the archive layout without claiming an independent implementation of bootstrap generation or general-purpose repacking.
+The repack cases invoke Node's existing patchAsar only on named synthetic archives inside the test directory. Their backups, extension and unpacked sidecar also live there. They inject a process check, use heal mode and freeze the marker timestamp. Go assembles each expected archive independently, including updated offsets and per-file integrity records. The upgrade fixtures start from a known patched archive and vary one input: changed extension payload, earlier bootstrap, legacy main, changed wrapper, or stale, invalid and missing marker. Each case compares full archive bytes, header digest and offsets, rewrite count, stable repeat pass, intact original backup and untouched unpacked sidecar. Go reuses the generated JavaScript bootstrap bytes as input. This checks archive layout and upgrade decisions without claiming an independent implementation of bootstrap generation or general-purpose repacking.
 
 Keep the original header bytes when computing integrity. Never hash reserialized JSON. These fixtures do not establish parity for every malformed archive or a live application.
 
