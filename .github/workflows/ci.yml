@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, ubuntu-latest, windows-latest]
+        os: [macos-15, macos-15-intel, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -51,6 +51,10 @@ jobs:
         env:
           HOME: ${{ runner.temp }}
 
+      - name: Test graphical installer consent
+        if: runner.os != 'Linux'
+        run: go test -tags ccu_gui ./cmd/ccu
+
       - name: Build native CLI
         run: go build -o dist/ccu-native ./cmd/ccu
 
@@ -59,8 +63,12 @@ jobs:
         run: go test -count=1 ./internal/payloadgen ./cmd/genpayload ./payload
 
       - name: Cross-build Go release assets
-        if: matrix.os == 'macos-latest'
-        run: bash scripts/build-go-release.sh
+        if: matrix.os == 'macos-15'
+        run: |
+          bash scripts/build-native-installers.sh
+          cd dist
+          shasum -a 256 -c ccu-checksums.txt
+          shasum -a 256 -c ccu-native-checksums.txt
 
       - name: Build the update package
         run: node scripts/build-package.js

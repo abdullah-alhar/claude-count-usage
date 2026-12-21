@@ -9,6 +9,10 @@ mkdir -p dist
   cat LICENSE.md
   printf '\nGo runtime and standard library\n\n'
   cat "$(go env GOROOT)/LICENSE"
+  printf '\nesbuild\n'
+  cat "$(go list -f '{{.Module.Dir}}' github.com/evanw/esbuild/pkg/api)/LICENSE.md"
+  printf '\ngolang.org/x/sys\n'
+  cat "$(go list -f '{{.Module.Dir}}' golang.org/x/sys/unix)/LICENSE"
 } > dist/ccu-licenses.txt
 assets=()
 for os in darwin windows; do

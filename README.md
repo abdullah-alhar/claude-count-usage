@@ -36,7 +36,7 @@ Length*: 33,868 tokens  |  Cost: 210 credits  |  Cached for: 60m
 
 ## Installation
 
-The standard installers below require Node.js. The [Go CLI](#static-go-cli-ccu) is an optional command-line alternative. Keep Node.js installed if you use scheduled repair.
+The standard installers below require Node.js. The [Go CLI](#static-go-cli-ccu) is an optional command-line alternative. The native preview can also schedule repair without Node.js.
 
 ### Claude Desktop (Mac)
 
@@ -73,7 +73,7 @@ The tracker checks for releases every 12 hours. To check sooner, open **Settings
 
 The tracker lives in your own user folder (`~/Library/Application Support/ClaudeCountUsage` on macOS, `%APPDATA%\ClaudeCountUsage` on Windows), so updates never touch the signed Claude.app bundle and never ask for an admin password.
 
-The desktop manifests for 1.0.0, 1.2, 1.3, 1.4, 1.5 through 1.5.4, and 1.6.0 predate the in-app update bridge. For those versions, download the matching installer ZIP from the [latest release](https://github.com/abdullah-alhar/claude-count-usage/releases/latest), extract it, and open **Install.app** on macOS or **Install.exe** on Windows. The graphical installer requires Node.js and reopens Claude when setup finishes.
+The desktop manifests for 1.0.0, 1.2, 1.3, 1.4, 1.5 through 1.5.4, and 1.6.0 predate the in-app update bridge. For those versions, download the matching installer ZIP from the [latest release](https://github.com/abdullah-alhar/claude-count-usage/releases/latest), extract it, and open **Install.app** on macOS or **Install.exe** on Windows. The standard graphical installer requires Node.js and reopens Claude when setup finishes.
 
 Versions 1.7.0 and 1.7.1 have the bridge. Try **Check for updates now** in settings. If those builds show only a download link, the same graphical installer can upgrade the installed tracker to a version that reads the checksum directly from GitHub’s release API.
 
@@ -101,24 +101,34 @@ Check the Claude version, patch marker, ASAR header hash against Info.plist, cod
 
 ## Static Go CLI (`ccu`)
 
-The Go port covers the command-line tools. The tracker still runs as a JavaScript extension inside Claude Desktop.
+The native preview includes a graphical installer and a standalone `ccu` command. Neither needs an installed copy of Go, Node.js or npm. The widget and in-app updates still use JavaScript in Claude Desktop’s embedded runtime.
 
-| Operation | Implementation |
+| Test machine | Archive |
 |---|---|
-| Manual install, patch, unpatch, doctor, update and repair | The standalone `ccu` executable embeds the tracker and runtime. Building it uses the Go standard library. |
-| Shell, batch and graphical installers | Run `desktop-injector.js` with Node.js. |
-| Scheduled repair | Registers a JavaScript agent. Set `CCU_NODE_PATH` to the Node executable if the scheduler cannot find `node`. |
-| In-app updates | The JavaScript wrapper uses `ccu-update.js`. Both updaters verify the package hash and signature. Only the JavaScript updater parses the runtime scripts before installation. |
+| Mac with Apple Silicon | `ccu-native-darwin-arm64.zip` |
+| Intel Mac | `ccu-native-darwin-amd64.zip` |
+| Windows x64 | `ccu-native-windows-amd64.zip` |
+| Windows ARM64 | `ccu-native-windows-arm64.zip` |
+
+Compare the archive SHA-256 with `ccu-native-checksums.txt` from the same build. Extract the ZIP and keep `NOTICE.txt` with the binaries. The Mac app is ad-hoc signed. The Windows build has no publisher signature. A checksum verifies file consistency only.
+
+On a disposable machine with an existing editable Claude Desktop installation, open `Install.app` or `Install.exe`. Confirming setup closes Claude, applies the patch and reopens it. Cancel exits before modifying Claude. The Windows preview cannot patch a protected WindowsApps installation directly.
+
+The CLI supports `install`, `patch`, `unpatch`, `check`, `locate`, `doctor`, `delete`, `update`, `--heal`, `status`, `enable-heal` and `disable-heal`. Preview scheduled repair with `./ccu install --with-heal --print-only`. After installation, `./ccu enable-heal` copies the executable to the user’s heal-agent folder, checks it with `--heal --dry-run`, then registers it. Existing Node agents remain unchanged until re-registration. Re-enable repair after upgrading the CLI to refresh the scheduled copy. In-app updates leave the CLI and scheduled executable alone.
 
 For releases built with the Go workflow, download `ccu-darwin-arm64` (Apple Silicon), `ccu-darwin-amd64` (Intel Mac), `ccu-windows-amd64.exe` or `ccu-windows-arm64.exe` from [Releases](https://github.com/abdullah-alhar/claude-count-usage/releases). Compare its SHA-256 with `ccu-checksums.txt`. On macOS, give the downloaded file execute permission with `chmod +x`. The CLI is a separate download. In-app updates replace the tracker and runtime only.
 
-To build from source, regenerate the embedded payload first. These steps replace the generated files under `payload/files`.
+### Building the preview
+
+Build tools still require Node.js for generating shared extension sources. The Go updater uses esbuild’s Go API to parse the two runtime scripts before installation. It never runs their code during validation.
 
 ```sh
 npm run build
 go run ./cmd/genpayload . payload/files
 go build -o ccu ./cmd/ccu
 npm run test:go
+# On macOS, create all four preview ZIPs and their checksums in dist/
+bash scripts/build-native-installers.sh
 ```
 
 Cross-compile targets: `GOOS=darwin GOARCH=arm64`, `GOOS=darwin GOARCH=amd64`, `GOOS=windows GOARCH=amd64`, `GOOS=windows GOARCH=arm64`.
@@ -128,7 +138,7 @@ Cross-compile targets: `GOOS=darwin GOARCH=arm64`, `GOOS=darwin GOARCH=amd64`, `
 | macOS arm64 / amd64 | Supported | Installer/patch/heal safety gates still apply; do not run live against your real Claude.app during development |
 | Windows amd64 / arm64 | Builds and unit tests only | **Untested on real Windows hardware.** `ccu doctor`, `ccu status` and heal status print this warning. `ccu enable-heal` / `--enable-heal-only` refuse on Windows unless `--i-know-this-is-untested` is passed. |
 
-On Windows, the Go launchers and Windows-specific paths (`rename` retry, UTF-16LE extension IDs, `schtasks` registration) have not been exercised on a real Windows machine. macOS and Windows heal operations keep the existing safety rules: heal never downloads, closes or opens Claude, or patches while Claude may be running; when in doubt it defers with exit code 75. The Go `LaunchSelfTest` path intentionally skips launching Claude and returns a passing skipped result rather than launching the user's app; this differs from the Node self-test and needs a design decision before relying on it for live Windows/macOS installs.
+On Windows, the Go launchers and Windows-specific paths (`rename` retry, UTF-16LE extension IDs, `schtasks` registration) have not been exercised on a real Windows machine. macOS and Windows heal operations keep the existing safety rules: heal never downloads, closes or opens Claude, or patches while Claude may be running; when in doubt it defers with exit code 75. For a newly patched macOS bundle, the interactive installer checks that Claude stays alive for 12 seconds without fatal startup errors. The installer stops the probe and attempts rollback on failure. Scheduled repair performs static checks and never runs this probe.
 
 ## Building an update
 
@@ -198,7 +208,7 @@ See [PRIVACY.md](PRIVACY.md) for full details.
 
 MIT © 2026 [Abdullah Alhar](https://github.com/abdullah-alhar) — see [LICENSE](LICENSE.md) for details.
 
-Go CLI releases include the project license and the [Go license](https://go.dev/LICENSE) in `ccu-licenses.txt`. Keep these notices with redistributed binaries.
+Go CLI releases include the project, [Go](https://go.dev/LICENSE), esbuild and x/sys licenses in `ccu-licenses.txt`. Keep these notices with redistributed binaries.
 
 Found a bug or have an idea? [Open an issue](https://github.com/abdullah-alhar/claude-count-usage/issues) — contributions welcome.
 

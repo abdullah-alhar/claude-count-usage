@@ -40,7 +40,7 @@ jobs:
     environment: release
     env:
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -53,8 +53,8 @@ jobs:
           go-version: '1.25.x'
           cache: false
 
-      - name: Build Go CLI downloads
-        run: bash scripts/build-go-release.sh
+      - name: Build standalone Go CLI and native installer downloads
+        run: bash scripts/build-native-installers.sh
 
       - name: Build update and graphical migration installers
         run: |
@@ -101,6 +101,7 @@ jobs:
             exit 1
           }
           ASSETS=(
+            dist/ccu-native-{darwin,windows}-{arm64,amd64}.zip dist/ccu-native-checksums.txt
             dist/ccu-darwin-{arm64,amd64} dist/ccu-windows-{arm64,amd64}.exe dist/ccu-checksums.txt dist/ccu-licenses.txt
             dist/ccu-extension.zip.sig dist/ccu-installer.zip dist/install.command dist/uninstall.command
             dist/install.bat dist/uninstall.bat dist/latest.json dist/ccu-extension.zip

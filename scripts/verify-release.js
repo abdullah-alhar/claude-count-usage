@@ -37,6 +37,7 @@ async function main() {
 
   const tag = 'v' + version;
   const binaries = ['ccu-darwin-arm64', 'ccu-darwin-amd64', 'ccu-windows-arm64.exe', 'ccu-windows-amd64.exe'];
+  const native = ['darwin', 'windows'].flatMap(os => ['arm64', 'amd64'].map(arch => `ccu-native-${os}-${arch}.zip`));
   const assets = [];
   for (const [name, metadata] of [
     ['ccu-extension.zip', manifest.extension],
@@ -45,6 +46,8 @@ async function main() {
     ['ccu-extension.zip.sig', null],
     ...['ccu-installer.zip', 'install.command', 'uninstall.command', 'install.bat', 'uninstall.bat'].map(name => [name, null]),
     ...binaries.map(name => [name, null]),
+    ...native.map(name => [name, null]),
+    ['ccu-native-checksums.txt', null],
     ['ccu-checksums.txt', null],
     ['ccu-licenses.txt', null],
     ['latest.json', null]
@@ -60,11 +63,14 @@ async function main() {
   const notices = fs.readFileSync(path.join(dist, 'ccu-licenses.txt'), 'utf8');
   assert.ok(notices.startsWith(fs.readFileSync(path.join(__dirname, '..', 'LICENSE.md'), 'utf8')));
   assert.ok(notices.includes('The Go Authors.'));
-  const checksums = assets.filter(asset => binaries.includes(asset.name)).map(asset => {
-    assert.ok(asset.size > 0, asset.name + ' is empty');
-    return asset.digest.slice('sha256:'.length) + '  ' + asset.name + '\n';
-  }).join('');
-  assert.equal(fs.readFileSync(path.join(dist, 'ccu-checksums.txt'), 'utf8'), checksums);
+  assert.ok(notices.includes('esbuild') && notices.includes('golang.org/x/sys'));
+  for (const [names, file] of [[binaries, 'ccu-checksums.txt'], [native, 'ccu-native-checksums.txt']]) {
+    const checksums = assets.filter(asset => names.includes(asset.name)).map(asset => {
+      assert.ok(asset.size > 0, asset.name + ' is empty');
+      return asset.digest.slice('sha256:'.length) + '  ' + asset.name + '\n';
+    }).join('');
+    assert.equal(fs.readFileSync(path.join(dist, file), 'utf8'), checksums);
+  }
 
   const release = { tag_name: tag, html_url: `${RELEASE_BASE}/tag/${tag}`, assets };
   if (process.argv[3]) {
