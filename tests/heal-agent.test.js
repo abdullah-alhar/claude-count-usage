@@ -62,8 +62,9 @@ test('preview and registration select a complete, versioned agent and a separate
   const f = fixture(t);
   f.enable({ printOnly: true });
   assert.equal(fs.existsSync(f.root), false);
-  assert.match(f.output.join('\n'), /heal-agent\/desktop-injector.js/);
-  assert.match(f.output.join('\n'), /logs\/heal-launchd.log/);
+  const preview = f.output.join('\n');
+  assert.ok(preview.includes(path.join(f.agent, 'desktop-injector.js')));
+  assert.ok(preview.includes(path.join(f.root, 'logs', 'heal-launchd.log')));
   f.enable();
   const parsed = parsePlistXml(fs.readFileSync(f.plist, 'utf8'));
   assert.deepEqual(parsed.programArguments, [process.execPath, path.join(f.agent, 'desktop-injector.js'), '--heal']);

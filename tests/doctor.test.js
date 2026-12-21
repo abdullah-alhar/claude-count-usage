@@ -168,7 +168,7 @@ test('a missing ASAR still allows bundle checks in the user Applications folder'
     existsSync: file => file.startsWith(f.homedir + path.sep) && fs.existsSync(file),
   };
   const text = f.report({ locate: undefined, fsImpl });
-  assert.match(text, /Claude app: ~\/Applications\/Claude.app/);
+  assert.ok(text.includes('Claude app: ' + path.join('~', 'Applications', 'Claude.app')));
   assert.match(text, /Patch state: missing/);
   assert.match(text, /Claude version: 19.1.2/);
   assert.match(text, /Integrity: unknown/);
