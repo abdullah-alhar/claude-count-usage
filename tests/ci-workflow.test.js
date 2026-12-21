@@ -1,0 +1,19 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+  .replace(/\r\n/g, '\n');
+const step = yml.split('- name: Go test and vet')[1];
+
+test('Go step exists', () => assert.ok(step));
+test('uses bash, so Windows does not use PowerShell', () => assert.match(step, /shell: bash/));
+test('never runs tests built for another platform', () =>
+  assert.doesNotMatch(step, /GOOS=.*go test/));
+test('still runs the native tests', () => assert.match(step, /go test -count=1 /));
+test('vets every platform', () => {
+  for (const t of ['darwin/amd64', 'darwin/arm64', 'windows/amd64', 'windows/arm64', 'linux/amd64']) {
+    assert.ok(step.includes(t), t);
+  }
+});
