@@ -36,6 +36,7 @@ async function main() {
   for (const file of ['../manifest.json', '../package.json']) assert.equal(require(file).version, version);
 
   const tag = 'v' + version;
+  const binaries = ['ccu-darwin-arm64', 'ccu-darwin-amd64', 'ccu-windows-arm64.exe', 'ccu-windows-amd64.exe'];
   const assets = [];
   for (const [name, metadata] of [
     ['ccu-extension.zip', manifest.extension],
@@ -43,6 +44,8 @@ async function main() {
     ['windows.installer.zip', manifest.installers.windows],
     ['ccu-extension.zip.sig', null],
     ...['ccu-installer.zip', 'install.command', 'uninstall.command', 'install.bat', 'uninstall.bat'].map(name => [name, null]),
+    ...binaries.map(name => [name, null]),
+    ['ccu-checksums.txt', null],
     ['latest.json', null]
   ]) {
     const file = path.join(dist, name);
@@ -52,6 +55,12 @@ async function main() {
     if (metadata) assert.deepEqual(metadata, { url, size, sha256, ...(name === 'ccu-extension.zip' ? { signatureUrl: url + '.sig' } : {}) });
     assets.push({ name, browser_download_url: url, size, digest: 'sha256:' + sha256 });
   }
+
+  const checksums = assets.filter(asset => binaries.includes(asset.name)).map(asset => {
+    assert.ok(asset.size > 0, asset.name + ' is empty');
+    return asset.digest.slice('sha256:'.length) + '  ' + asset.name + '\n';
+  }).join('');
+  assert.equal(fs.readFileSync(path.join(dist, 'ccu-checksums.txt'), 'utf8'), checksums);
 
   const release = { tag_name: tag, html_url: `${RELEASE_BASE}/tag/${tag}`, assets };
   if (process.argv[3]) {

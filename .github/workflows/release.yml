@@ -1,16 +1,45 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    if: github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && github.ref_protected)
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp | node scripts/release-plan.js)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   release:
-    if: github.ref_type == 'tag' && github.ref_protected
+    needs: [checks, plan]
+    if: needs.plan.outputs.tag != ''
+    concurrency: ccu-publish
+    permissions:
+      contents: write
     environment: release
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,24 +53,8 @@ jobs:
           go-version: '1.25.x'
           cache: false
 
-      - name: Check release version
-        shell: bash
-        run: |
-          VERSION=$(node -p "require('./manifest_electron.json').version")
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            printf '::error::Desktop manifest version %q must use x.y.z.\n' "$VERSION"
-            exit 1
-          fi
-          EXPECTED_TAG="v$VERSION"
-          RELEASE_TAG="$GITHUB_REF_NAME"
-          if [[ "$RELEASE_TAG" != "$EXPECTED_TAG" ]]; then
-            printf '::error::Release tag %q does not match the desktop manifest. Use %s for this revision.\n' "$RELEASE_TAG" "$EXPECTED_TAG"
-            exit 1
-          fi
-          printf 'RELEASE_TAG=%s\n' "$RELEASE_TAG" >> "$GITHUB_ENV"
-
-      - name: Test
-        run: npm test
+      - name: Build Go CLI downloads
+        run: bash scripts/build-go-release.sh
 
       - name: Build update and graphical migration installers
         run: |
@@ -63,12 +76,36 @@ jobs:
             --out dist/latest.json
           node scripts/verify-release.js
 
-      - name: Upload draft and verify GitHub asset digests
+      - name: Tag, verify uploaded digests and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          ASSETS=(dist/ccu-extension.zip.sig dist/ccu-installer.zip dist/install.command dist/uninstall.command dist/install.bat dist/uninstall.bat dist/latest.json dist/ccu-extension.zip dist/Mac.installer.zip dist/windows.installer.zip)
+          # Recheck under the publish lock before creating any remote refs.
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp | node scripts/release-plan.js)
+          if [[ "$tag" != "$RELEASE_TAG" ]]; then
+            echo "Version already published or superseded."
+            exit 0
+          fi
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || {
+            status=$?
+            if [[ "$status" != 2 || "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::Could not resolve remote tag $tag."
+              exit 1
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          }
+          git fetch --no-tags origin "refs/tags/$tag"
+          [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$GITHUB_SHA" ]] || {
+            echo "::error::Tag $tag points to another commit. Refusing to move it."
+            exit 1
+          }
+          ASSETS=(
+            dist/ccu-darwin-{arm64,amd64} dist/ccu-windows-{arm64,amd64}.exe dist/ccu-checksums.txt
+            dist/ccu-extension.zip.sig dist/ccu-installer.zip dist/install.command dist/uninstall.command
+            dist/install.bat dist/uninstall.bat dist/latest.json dist/ccu-extension.zip
+            dist/Mac.installer.zip dist/windows.installer.zip
+          )
           RELEASE_JSON="$RUNNER_TEMP/ccu-release.json"
           read_release() {
             gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
@@ -86,8 +123,4 @@ jobs:
           fi
           read_release
           node scripts/verify-release.js dist "$RELEASE_JSON"
-
-      - name: Publish verified release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "$RELEASE_TAG" --draft=false --latest
+          gh release edit "$RELEASE_TAG" --draft=false --latest
