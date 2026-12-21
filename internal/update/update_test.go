@@ -1234,3 +1234,25 @@ func TestNormalizeShaAndSha256File(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeSyntax(t *testing.T) {
+	pkg := makeValidPackage(t, t.TempDir(), "1.0.0")
+	for _, name := range RuntimeFiles {
+		data, err := os.ReadFile(filepath.Join(testRepoRoot(t), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestString(t, filepath.Join(pkg, "runtime", name), string(data))
+	}
+	if _, err := ValidatePackageDir(pkg, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range RuntimeFiles {
+		file := filepath.Join(pkg, "runtime", name)
+		writeTestString(t, file, "const broken = ;")
+		if _, err := ValidatePackageDir(pkg, ""); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		writeTestString(t, file, "throw Error('must not execute');")
+	}
+}
