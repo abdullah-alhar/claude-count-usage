@@ -13,19 +13,29 @@ real machine.
 - [x] Stage 4 — `internal/platform` darwin/windows process, signing, integrity, download, install helpers
 - [x] Stage 5 — `internal/heal` runner, lock, logger, scheduler, status, agent management
 - [x] Stage 6 — `internal/doctor` read-only output/redaction parity
-- [ ] Stage 7 — `internal/update` ZIP/checksum/Ed25519/atomic swap/state/cache + payload embedding
+- [x] Stage 7 — `internal/update` ZIP/checksum/Ed25519/atomic swap/state/cache + payload embedding
 - [ ] Stage 8 — `cmd/ccu` CLI wiring, README untested warning, full gate and report
 
 ## Findings needing a design decision
 
-- (none yet)
+- **JS syntax validation in `validatePackageDir`:** Node compiles the two
+  runtime JS files with `vm.Script` before applying an update, so a package with
+  syntactically invalid `wrapper-runtime.js` or `ccu-update.js` is rejected
+  before the extension swap. The Go standard library has no JavaScript parser,
+  so `internal/update.ValidatePackageDir` verifies the files are readable but
+  cannot reject syntax errors up front. Release signatures still gate who can
+  produce an update package. Options: accept and document this narrow parity
+  difference, allow a Go JS parser dependency, or add a Node/doctor preflight
+  check in a later stage.
 
 ## Carryover notes
 
-- Stage 3 mapped `installUserRuntime` / `readHealRuntimeHelpers` from
-  `desktop-injector.js`; they depend on updater paths (`internal/update`) and
-  are finished alongside Stage 7 so `internal/patch` does not duplicate path
-  helpers.
+- Stage 7 completed the Stage 3 carryover: `internal/patch/user_runtime.go`
+  ports `installUserRuntime`, `readHealRuntimeHelpers` and the self-copy
+  realpath guard using `internal/update` path/apply helpers.
+- Windows-specific code paths (rename retry, UTF-16LE extension IDs and update
+  paths) are build-tagged and cross-compile cleanly, but remain untested on
+  real Windows hardware.
 
 ## Stage gate log
 
@@ -86,3 +96,25 @@ real machine.
   `go test -count=1 ./...` ok; old go-parity command 58 `--- PASS` lines;
   `node --check` 61 JS files; `npm test` exit 0 with temp HOME/TMPDIR;
   real ClaudeCountUsage and LaunchAgents before/after listings identical.
+
+### Stage 7
+
+- Added `internal/update`: ZIP reader/extractor (stored + raw deflate, no
+  ZIP64, encrypted/traversal/size rejection), SHA-256 + Ed25519 update
+  verification, package validation, atomic extension/runtime swap with
+  rollback, ordered state JSON read/write, settings migration, service-worker
+  cache clearing, and HTTPS download with host allowlist/redirect/size/timeout
+  guards and injectable transport.
+- Added `internal/patch/user_runtime.go` and Node-parity tests for
+  `readHealRuntimeHelpers` / `installUserRuntime` (fresh install, replace with
+  `.old` rollback tree, self-copy guard via realpath and symlink alias, heal
+  helper copy, missing helper, null version).
+- Added embedded payload package `payload/` (39 files, byte-identical to
+  `scripts/build-package.js` `buildInstallerEntries`) plus generator
+  `cmd/genpayload` and Node-oracle payload manifest test.
+- Gate: `gofmt -l` clean; `go vet` clean for darwin/amd64 and windows/amd64 on
+  `./internal/... ./payload ./cmd/...`; cross-builds ok for darwin arm64/amd64
+  and windows amd64/arm64; `go test -count=1 ./...` ok; old go-parity command
+  58 `--- PASS` lines; `node --check` 96 JS files (including payload copies);
+  `npm test` exit 0 with temp HOME/TMPDIR; real ClaudeCountUsage and
+  LaunchAgents before/after listings identical.

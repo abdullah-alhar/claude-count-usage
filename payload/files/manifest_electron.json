@@ -1,0 +1,86 @@
+{
+	"manifest_version": 3,
+	"name": "Claude Count Usage",
+	"version": "2.0.1",
+	"description": "Track your Claude.ai session and weekly usage. Shows usage bars in sidebar and token/cost/cache stats in the chat header. No telemetry. All data stays on your device.",
+	"author": "Abdullah Alhar",
+	"background": {
+		"service_worker": "background.js",
+		"type": "module"
+	},
+	"content_scripts": [
+		{
+			"matches": [
+				"https://claude.ai/*"
+			],
+			"js": [
+				"content-components/electron_sse_loader.js"
+			],
+			"all_frames": true,
+			"run_at": "document_start"
+		},
+		{
+			"matches": [
+				"https://claude.ai/*"
+			],
+			"js": [
+				"lib/browser-polyfill.min.js",
+				"content-components/localization.js",
+				"lib/redact.js",
+				"content-components/title_anchor.js",
+				"content-components/content_utils.js",
+				"content-components/sse_bridge.js",
+				"content-components/electron_reciever.js",
+				"content-components/ui_dataclasses.js",
+				"content-components/usage_chip.js",
+				"content-components/usage_ui.js",
+				"content-components/layout_diagnostics.js",
+				"content-components/settings_card.js",
+				"content-components/length_ui.js"
+			]
+		},
+		{
+			"matches": [
+				"https://claude.ai/*"
+			],
+			"js": [
+				"lib/redact.js",
+				"injections/sse-watcher.js"
+			],
+			"world": "MAIN",
+			"all_frames": true,
+			"run_at": "document_start"
+		}
+	],
+	"permissions": [
+		"storage",
+		"tabs",
+		"scripting"
+	],
+	"host_permissions": [
+		"*://claude.ai/*",
+		"https://raw.githubusercontent.com/*",
+		"https://github.com/*",
+		"https://api.github.com/*",
+		"https://objects.githubusercontent.com/*",
+		"https://release-assets.githubusercontent.com/*"
+	],
+	"web_accessible_resources": [
+		{
+			"resources": [
+				"lib/browser-polyfill.min.js",
+				"lib/o200k_base.js",
+				"tracker-styles.css",
+				"injections/webrequest-polyfill.js",
+				"injections/sse-watcher.js"
+			],
+			"matches": [
+				"https://claude.ai/*"
+			]
+		}
+	],
+	"icons": {
+		"128": "icon128.png"
+	},
+	"incognito": "split"
+}
