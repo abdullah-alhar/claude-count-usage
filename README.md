@@ -36,12 +36,14 @@ Length*: 33,868 tokens  |  Cost: 210 credits  |  Cached for: 60m
 
 ## Installation
 
+The standard installers below require Node.js. The [Go CLI](#static-go-cli-ccu) is an optional command-line alternative. Keep Node.js installed if you use scheduled repair.
+
 ### Claude Desktop (Mac)
 
 Install [Node.js](https://nodejs.org) if needed, then paste this into Terminal:
 
 ```bash
-/bin/bash -c 'f=$(mktemp "${TMPDIR:-/tmp}/ccu-install.XXXXXX") || exit; cleanup() { rm -f -- "$f"; }; trap cleanup EXIT; curl -fsSL https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/install.command -o "$f" && /bin/bash "$f"'
+/bin/bash -c 'f=$(mktemp "${TMPDIR:-/tmp}/ccu-install.XXXXXX") || exit; cleanup() { rm -f -- "$f"; }; trap cleanup EXIT; curl -fsSL https://github.com/abdullah-alhar/claude-count-usage/releases/latest/download/install.command -o "$f" && /bin/bash "$f"'
 ```
 
 The installer fetches the extension from GitHub and restarts Claude Desktop after installation.
@@ -55,7 +57,7 @@ Run **uninstall.command** to remove the tracker on macOS. The uninstaller lists 
 Install [Node.js](https://nodejs.org) if needed, then paste this into PowerShell:
 
 ```powershell
-& { $f = Join-Path $env:TEMP ('ccu-install-' + [guid]::NewGuid() + '.bat'); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri 'https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/install.bat' -OutFile $f; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue } }
+& { $f = Join-Path $env:TEMP ('ccu-install-' + [guid]::NewGuid() + '.bat'); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri 'https://github.com/abdullah-alhar/claude-count-usage/releases/latest/download/install.bat' -OutFile $f; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue } }
 ```
 
 The installer fetches the extension from GitHub and restarts Claude Desktop after installation.
@@ -99,7 +101,14 @@ Check the Claude version, patch marker, ASAR header hash against Info.plist, cod
 
 ## Static Go CLI (`ccu`)
 
-The installer, healer, doctor and updater are also available as one stdlib-only static Go binary at `./cmd/ccu`. It embeds the same extension, heal, updater and wrapper payload files as the Node installer and supports the same command names (`install`, `patch`, `unpatch`, `check`, `locate`, `doctor`, `delete`, `update`, `--heal`, `--heal-status`, `status`, `enable-heal`, `disable-heal`, `--enable-heal-only`, `--disable-heal`). Node.js remains required for the registered self-heal agent and installer scripts unless `CCU_NODE_PATH` points to a Node executable.
+The Go port covers the command-line tools. The tracker still runs as a JavaScript extension inside Claude Desktop.
+
+| Operation | Implementation |
+|---|---|
+| Manual install, patch, unpatch, doctor, update and repair | The standalone `ccu` executable embeds the tracker and runtime. Building it uses the Go standard library. |
+| Shell, batch and graphical installers | Run `desktop-injector.js` with Node.js. |
+| Scheduled repair | Registers a JavaScript agent. Set `CCU_NODE_PATH` to the Node executable if the scheduler cannot find `node`. |
+| In-app updates | The JavaScript wrapper uses `ccu-update.js`. Both updaters verify the package hash and signature. Only the JavaScript updater parses the runtime scripts before installation. |
 
 For releases built with the Go workflow, download `ccu-darwin-arm64` (Apple Silicon), `ccu-darwin-amd64` (Intel Mac), `ccu-windows-amd64.exe` or `ccu-windows-arm64.exe` from [Releases](https://github.com/abdullah-alhar/claude-count-usage/releases). Compare its SHA-256 with `ccu-checksums.txt`. On macOS, give the downloaded file execute permission with `chmod +x`. The CLI is a separate download. In-app updates replace the tracker and runtime only.
 
@@ -125,9 +134,10 @@ On Windows, the Go launchers and Windows-specific paths (`rename` retry, UTF-16L
 
 `scripts/build-package.js` builds `ccu-extension.zip`, `scripts/build-migration-installers.sh` builds the two graphical installer ZIPs, and `scripts/make-manifest.js` writes `latest.json` for existing updaters. `bash scripts/build-go-release.sh` refreshes the payload and builds all four CLI downloads and their checksums.
 
-Run `npm run set-version -- 2.0.2` (substitute the next stable version) and include all three version files in the change. When it reaches `main`, Release runs CI, checks published releases, and creates a missing `vX.Y.Z` tag at the tested commit for a newer version. A matching protected tag push or manual Release run on `main` can retry a failed build. Existing tags must point to the tested commit. Published versions and downgrades are skipped. A matching draft can be retried. The workflow signs the update, checks the uploaded asset digests and publishes it as latest for the existing update checker.
-
-Protect `main` and allow it in the GitHub `release` environment. The workflow needs `CCU_RELEASE_PRIVATE_KEY`, contents write permission for publication and permission to create version tags under repository rules. If tag creation is restricted, an authorized maintainer can push the matching protected tag. Environment review requirements still apply.
+1. Run `npm run set-version -- X.Y.Z` with the next stable version. Run `npm run build` and `go run ./cmd/genpayload . payload/files`. Commit the three version files and the regenerated payload together.
+2. Check the pull request tests. Publishing runs on `main` or a matching protected version tag. Published versions and downgrades are skipped.
+3. **This repository requires an admin to create version tags.** After merge, an admin should push the matching `vX.Y.Z` tag at the tested merge commit. The tag push triggers CI and publication. The built-in Actions token cannot create a missing tag under the current rules.
+4. The release job needs the `release` environment, `CCU_RELEASE_PRIVATE_KEY` and contents write permission. It verifies the signed update and uploaded asset digests before publishing as latest. To resume a draft, rerun the matching tag workflow. A tag pointing to another commit stops publication.
 
 CI uses synthetic macOS app bundles to test archive patching, integrity, ad-hoc signing, static heal verification and restoration. Before relying on live installs, validate installation, launch, update, LaunchAgent repair and uninstall on disposable Intel and Apple Silicon Macs with Claude Desktop.
 
@@ -178,7 +188,7 @@ None of your usage or conversation data leaves your device.
 - Message text is never stored or transmitted — only a token count (an integer) is computed
 - Tokenization happens locally using the o200k tokenizer
 - No analytics, no telemetry
-- The only request outside claude.ai is the optional update check to GitHub's public releases API
+- The tracker requests fonts from Google Fonts and checks GitHub for updates. Installers may also contact Anthropic to download Claude Desktop.
 
 See [PRIVACY.md](PRIVACY.md) for full details.
 
@@ -187,6 +197,8 @@ See [PRIVACY.md](PRIVACY.md) for full details.
 ## License
 
 MIT © 2026 [Abdullah Alhar](https://github.com/abdullah-alhar) — see [LICENSE](LICENSE.md) for details.
+
+Go CLI releases include the project license and the [Go license](https://go.dev/LICENSE) in `ccu-licenses.txt`. Keep these notices with redistributed binaries.
 
 Found a bug or have an idea? [Open an issue](https://github.com/abdullah-alhar/claude-count-usage/issues) — contributions welcome.
 

@@ -1,7 +1,7 @@
 # Privacy Policy — Claude Count Usage
 
 **Author: Abdullah Alhar**
-**Version: 2.0.1**
+**Version: 2.0.2**
 
 ---
 
@@ -18,7 +18,7 @@ Claude Count Usage tracks how much of your Claude.ai token quota you have used. 
 
 **Nothing is collected. None of your usage or conversation data ever leaves your device.**
 
-All processing happens locally inside the Claude Desktop app. No analytics service is contacted. The tracker also makes the following external requests.
+The tracker processes usage readings and token counts inside Claude Desktop. No analytics service is contacted. The tracker also makes the following external requests.
 
 - **Fonts** — The counter requests Inter and JetBrains Mono from Google Fonts. Google may receive your IP address and browser request headers. The requests include no usage readings or conversation text.
 
@@ -34,6 +34,12 @@ All processing happens locally inside the Claude Desktop app. No analytics servi
 | Conversation text / AI replies | Read temporarily to count tokens. **Never stored, never sent.** |
 
 ---
+
+## Desktop tools and scheduled repair
+
+The standalone Go CLI and the Node.js installers inspect local app files, versions and installation paths. Installation and repair commands that download Claude Desktop contact Anthropic and its download servers. Those servers can see your IP address and the requested platform or download. Scheduled self-heal uses local files and does not download Claude Desktop.
+
+The tools may keep local backups, runtime files and repair logs under the ClaudeCountUsage data folder. These files are separate from extension storage. Review local paths and diagnostics before sharing a report.
 
 ## Debug logs
 
@@ -56,7 +62,6 @@ The extension **reads** these responses. It does **not** modify them, block them
 - ✅ Does **not** send any usage or conversation data to external servers
 - ✅ Does **not** use analytics, telemetry, or tracking of any kind
 - ✅ Does **not** store message content, conversation text, or file content
-- ✅ Does **not** contact any third-party service other than the GitHub update check described above
 - ✅ Does **not** include any donation prompts, ads, or promotional code
 - ✅ Does **not** require an account, login, or API key to function
 
@@ -77,7 +82,7 @@ The extension **reads** these responses. It does **not** modify them, block them
 
 ## Data Retention & Deletion
 
-All data is stored only in the extension's local storage inside Claude Desktop. It is deleted when:
+The following applies to the tracker’s local extension storage. Desktop tool files and logs are described separately above.
 
 - You **uninstall** the extension
 - Cache entries **expire** automatically:
