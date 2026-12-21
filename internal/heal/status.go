@@ -210,6 +210,7 @@ type LaunchAgentStatus struct {
 
 // HealFilesStatus mirrors status.healFiles.
 type HealFilesStatus struct {
+	Native                bool
 	Dir                   string
 	Files                 map[string]bool
 	AllPresent            bool
@@ -325,6 +326,10 @@ func CollectHealStatus(opts StatusOptions) HealStatus {
 		version = strings.TrimSpace(string(data))
 	}
 	requiredRuntime := append(append([]string{}, RuntimeFiles...), "VERSION")
+	native := isRegularFile(filepath.Join(runtimeRoot, nativeName(opts.Platform)))
+	if native {
+		requiredRuntime = []string{nativeName(opts.Platform), "VERSION"}
+	}
 	missing := []string{}
 	missingSet := map[string]bool{}
 	for _, name := range requiredRuntime {
@@ -353,6 +358,9 @@ func CollectHealStatus(opts StatusOptions) HealStatus {
 			allHealFilesPresent = false
 			break
 		}
+	}
+	if native {
+		installedPatchVersion = version
 	}
 	patchVersionMatches := installedPatchVersion != "" && installedPatchVersion == opts.ExpectedPatchVersion
 
@@ -422,6 +430,9 @@ func CollectHealStatus(opts StatusOptions) HealStatus {
 		scriptPath := ""
 		if len(parsed.ProgramArguments) > 1 {
 			scriptPath = parsed.ProgramArguments[1]
+			if scriptPath == "--heal" && nodeInfo.Path == filepath.Join(runtimeRoot, "ccu") {
+				scriptPath = nodeInfo.Path
+			}
 		}
 		scriptInside := false
 		if scriptPath != "" && filepath.IsAbs(scriptPath) {
@@ -484,6 +495,7 @@ func CollectHealStatus(opts StatusOptions) HealStatus {
 		VersionMatches:      version == opts.ExpectedPatchVersion,
 		MissingRuntimeFiles: missing,
 		HealFiles: HealFilesStatus{
+			Native:                native,
 			Dir:                   healDir,
 			Files:                 healFilePresence,
 			AllPresent:            allHealFilesPresent,
@@ -564,7 +576,11 @@ func FormatHealStatus(status HealStatus) string {
 			}
 			exists := yesNo(la.Node.Exists)
 			executable := yesNo(la.Node.Executable)
-			lines = append(lines, fmt.Sprintf("  Node path: %s (exists=%s, executable=%s)", nodePath, exists, executable))
+			label := "Node"
+			if filepath.Base(nodePath) == "ccu" {
+				label = "Native agent"
+			}
+			lines = append(lines, fmt.Sprintf("  %s path: %s (exists=%s, executable=%s)", label, nodePath, exists, executable))
 		}
 	} else {
 		lines = append(lines, "")
@@ -612,13 +628,17 @@ func FormatHealStatus(status HealStatus) string {
 			complete = "no (missing: " + strings.Join(missing, ", ") + ")"
 		}
 		lines = append(lines, fmt.Sprintf("%sRuntime files complete: %s | Plist script exists: %s", errorPrefix, complete, script))
-		lines = append(lines, fmt.Sprintf("Heal files (%s):", status.HealFiles.Dir))
-		for _, name := range HealModuleFiles {
-			state := "missing"
-			if status.HealFiles.Files[name] {
-				state = "present"
+		if status.HealFiles.Native {
+			lines = append(lines, "Native Go agent")
+		} else {
+			lines = append(lines, fmt.Sprintf("Heal files (%s):", status.HealFiles.Dir))
+			for _, name := range HealModuleFiles {
+				state := "missing"
+				if status.HealFiles.Files[name] {
+					state = "present"
+				}
+				lines = append(lines, fmt.Sprintf("  %s: %s", name, state))
 			}
-			lines = append(lines, fmt.Sprintf("  %s: %s", name, state))
 		}
 		installed := status.HealFiles.InstalledPatchVersion
 		if installed == "" {
@@ -740,19 +760,18 @@ type RegistrationPlan struct {
 
 // PlanOptions configures BuildHealRegistrationPlan.
 type PlanOptions struct {
-	Platform  string
-	SourceDir string
-	Root      string
-	NodePath  string
-	Home      string
-	Label     string
-	TaskName  string
-	Env       func(string) string
+	NativeAgent string
+	Platform    string
+	SourceDir   string
+	Root        string
+	NodePath    string
+	Home        string
+	Label       string
+	TaskName    string
+	Env         func(string) string
 }
 
-// DefaultNodePath returns a node executable path for agent registration.
-// The Node installer uses process.execPath; the Go binary resolves `node` from
-// PATH (or CCU_NODE_PATH) because the registered heal agent runs the payload JS.
+// DefaultNodePath supports legacy JavaScript registration plans.
 func DefaultNodePath(env func(string) string) string {
 	if env == nil {
 		env = os.Getenv
@@ -766,7 +785,13 @@ func DefaultNodePath(env func(string) string) string {
 	return "node"
 }
 
-// BuildHealRegistrationPlan mirrors heal/status.js buildHealRegistrationPlan.
+func nativeName(platform string) string {
+	if platform == "win32" {
+		return "ccu.exe"
+	}
+	return "ccu"
+}
+
 func BuildHealRegistrationPlan(opts PlanOptions) (*RegistrationPlan, error) {
 	if opts.Platform == "" {
 		opts.Platform = platform.DefaultPlatform()
@@ -780,7 +805,7 @@ func BuildHealRegistrationPlan(opts PlanOptions) (*RegistrationPlan, error) {
 	if opts.Root == "" {
 		opts.Root = locate.CcuRoot(opts.Platform, opts.Home, opts.Env)
 	}
-	if opts.NodePath == "" {
+	if opts.NodePath == "" && opts.NativeAgent == "" {
 		opts.NodePath = DefaultNodePath(opts.Env)
 	}
 	if opts.Label == "" {
@@ -790,24 +815,30 @@ func BuildHealRegistrationPlan(opts PlanOptions) (*RegistrationPlan, error) {
 		opts.TaskName = WinTaskName
 	}
 	destRuntime := filepath.Join(opts.Root, "heal-agent")
-	scriptPath := filepath.Join(destRuntime, "desktop-injector.js")
 	logPath := filepath.Join(opts.Root, "logs", "heal-launchd.log")
-	files := make([]FileCopy, 0, len(RuntimeFiles))
-	for _, name := range RuntimeFiles {
-		files = append(files, FileCopy{
-			From: filepath.Join(opts.SourceDir, name),
-			To:   filepath.Join(destRuntime, name),
-		})
-	}
-	validation := ValidateLaunchAgentPaths(opts.NodePath, scriptPath, destRuntime)
-	if !validation.OK {
-		return nil, fmt.Errorf("%s", strings.Join(validation.Errors, "; "))
+	var scriptPath string
+	var files []FileCopy
+	if opts.NativeAgent != "" {
+		if !filepath.IsAbs(opts.NativeAgent) || !filepath.IsAbs(destRuntime) {
+			return nil, fmt.Errorf("native agent paths must be absolute")
+		}
+		scriptPath = filepath.Join(destRuntime, nativeName(opts.Platform))
+		files = []FileCopy{{From: opts.NativeAgent, To: scriptPath}}
+		opts.NodePath = ""
+	} else {
+		scriptPath = filepath.Join(destRuntime, "desktop-injector.js")
+		for _, name := range RuntimeFiles {
+			files = append(files, FileCopy{From: filepath.Join(opts.SourceDir, name), To: filepath.Join(destRuntime, name)})
+		}
+		if validation := ValidateLaunchAgentPaths(opts.NodePath, scriptPath, destRuntime); !validation.OK {
+			return nil, fmt.Errorf("%s", strings.Join(validation.Errors, "; "))
+		}
 	}
 	if opts.Platform == "darwin" {
 		plistPath := LaunchAgentPath(opts.Home, opts.Label)
 		plist := BuildLaunchAgentPlist(LaunchAgentOptions{
 			Label:            opts.Label,
-			ProgramArguments: []string{opts.NodePath, scriptPath, "--heal"},
+			ProgramArguments: agentArgs(opts.NodePath, scriptPath),
 			LogPath:          logPath,
 		})
 		commands := [][]string{
@@ -842,8 +873,11 @@ func FormatHealRegistrationPreview(plan *RegistrationPlan) string {
 	lines := []string{}
 	lines = append(lines, "=== Self-Heal Registration Preview (--print-only; no changes made) ===")
 	lines = append(lines, "Platform: "+plan.Platform)
-	lines = append(lines, "Node path: "+plan.NodePath)
-	lines = append(lines, "Script path: "+plan.ScriptPath)
+	if plan.NodePath == "" {
+		lines = append(lines, "Native agent: "+plan.ScriptPath)
+	} else {
+		lines = append(lines, "Node path: "+plan.NodePath, "Script path: "+plan.ScriptPath)
+	}
 	lines = append(lines, "Log path: "+plan.LogPath)
 	if plan.PlistPath != "" {
 		lines = append(lines, "Plist path: "+plan.PlistPath)

@@ -859,3 +859,48 @@ func TestManageHealAgentSelfCheckFailureAndRollback(t *testing.T) {
 	// Verify error type from installFn other than ClaudeRunning is install-failed.
 	_ = errors.New
 }
+
+func TestNativeAgentRegistration(t *testing.T) {
+	for _, osName := range []string{"darwin", "win32"} {
+		t.Run(osName, func(t *testing.T) {
+			home := t.TempDir()
+			root := filepath.Join(home, "CCU Data")
+			src := filepath.Join(home, "source")
+			if err := os.WriteFile(src, []byte("fixture"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			run := &fakeRun{res: platform.RunResult{Stdout: "state: patched\n"}}
+			opts := EnableOptions{Home: home, Root: root, NativeAgent: src, Platform: osName, AllowUntested: true, Run: run}
+			result, err := EnableHealScheduler(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			program := filepath.Join(root, "heal-agent", nativeName(osName))
+			if len(run.calls) != 3 || run.calls[0] != program+" --heal --dry-run" || len(result.Plan.FilesToCopy) != 1 {
+				t.Fatal(run.calls)
+			}
+			if osName == "darwin" {
+				data, err := os.ReadFile(result.PlistPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				args := ParsePlistXML(string(data)).ProgramArguments
+				if len(args) != 2 || args[0] != program || args[1] != "--heal" {
+					t.Fatal(args)
+				}
+			} else if result.TR != QuoteWinArg(program)+" --heal" {
+				t.Fatal(result.TR)
+			}
+			if err := os.WriteFile(src, []byte("bad"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			run.res.Stdout = "state: stale"
+			if _, err := EnableHealScheduler(opts); err == nil {
+				t.Fatal("bad self-check accepted")
+			}
+			if data, err := os.ReadFile(program); err != nil || string(data) != "fixture" {
+				t.Fatal("previous agent lost")
+			}
+		})
+	}
+}

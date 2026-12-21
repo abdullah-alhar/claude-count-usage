@@ -122,6 +122,13 @@ type SchtasksCommands struct {
 	DeleteCommands [][]string
 }
 
+func agentArgs(node, program string) []string {
+	if node == "" {
+		return []string{program, "--heal"}
+	}
+	return []string{node, program, "--heal"}
+}
+
 func BuildSchtasksCommands(taskName, nodePath, scriptPath string, intervalMinutes int) SchtasksCommands {
 	if taskName == "" {
 		taskName = WinTaskName
@@ -129,7 +136,10 @@ func BuildSchtasksCommands(taskName, nodePath, scriptPath string, intervalMinute
 	if intervalMinutes == 0 {
 		intervalMinutes = 30
 	}
-	tr := QuoteWinArg(nodePath) + " " + QuoteWinArg(scriptPath) + " --heal"
+	tr := QuoteWinArg(scriptPath) + " --heal"
+	if nodePath != "" {
+		tr = QuoteWinArg(nodePath) + " " + tr
+	}
 	logon := taskName + "-Logon"
 	interval := taskName + "-Interval"
 	return SchtasksCommands{
@@ -200,7 +210,7 @@ func RegisterHealScheduler(opts RegisterOptions) (RegisterResult, error) {
 		}
 		plist := BuildLaunchAgentPlist(LaunchAgentOptions{
 			Label:            opts.Label,
-			ProgramArguments: []string{opts.NodePath, opts.ScriptPath, "--heal"},
+			ProgramArguments: agentArgs(opts.NodePath, opts.ScriptPath),
 			LogPath:          logPath,
 		})
 		if err := os.WriteFile(plistPath, []byte(plist), 0o644); err != nil {

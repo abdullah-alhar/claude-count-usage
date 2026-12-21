@@ -367,7 +367,11 @@ func Doctor(opts Options) string {
 	}
 	lines = append(lines, fmt.Sprintf("LaunchAgent: plist=%s, loaded=%s", yesNo(plistExists), loaded))
 	if plistExists {
-		lines = append(lines, fmt.Sprintf("Node executable: %s | Script exists: %s | Inside heal-agent: %s",
+		label := "Node"
+		if status.HealFiles.Native {
+			label = "Native agent"
+		}
+		lines = append(lines, fmt.Sprintf("%s executable: %s | Script exists: %s | Inside heal-agent: %s", label,
 			yesNo(agent.Node.Executable), yesNo(agent.ScriptExists), yesNo(agent.ScriptInside)))
 	}
 	if !plistExists && !agentLoaded && !existsWith(opts.FS, status.AgentDir) {

@@ -65,7 +65,7 @@ func TestCheckLocateAndUpdate(t *testing.T) {
 		if code := f.app.Run([]string{"update"}); code != 1 {
 			t.Fatalf("expected missing zip exit 1, got %d", code)
 		}
-		if !strings.Contains(f.errOut.String(), "Usage: desktop-injector.js update") {
+		if !strings.Contains(f.errOut.String(), "Usage: ccu update") {
 			t.Fatalf("unexpected usage error %q", f.errOut.String())
 		}
 		zipPath := filepath.Join(f.home, "update.zip")
