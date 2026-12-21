@@ -4,7 +4,7 @@ Only the latest released version of Claude Count Usage receives security fixes.
 
 ## Release verification
 
-Download the standalone CLI and `ccu-checksums.txt` from the same project release. Compare the matching entry with `shasum -a 256 <file>` on macOS or `Get-FileHash <file> -Algorithm SHA256` in PowerShell. Stop if the values differ. These checksums detect mismatched files. The detached Ed25519 signature covers `ccu-extension.zip` only.
+Download the standalone CLI and `ccu-checksums.txt` or the native installer ZIP and `ccu-native-checksums.txt` from the same project release. Compare the matching entry with `shasum -a 256 <file>` on macOS or `Get-FileHash <file> -Algorithm SHA256` in PowerShell. Stop if the values differ. These checksums detect mismatched files. The detached Ed25519 signature covers `ccu-extension.zip` only.
 
 ## Reporting a vulnerability
 

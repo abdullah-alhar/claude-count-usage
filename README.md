@@ -110,7 +110,7 @@ The native preview includes a graphical installer and a standalone `ccu` command
 | Windows x64 | `ccu-native-windows-amd64.zip` |
 | Windows ARM64 | `ccu-native-windows-arm64.zip` |
 
-Compare the archive SHA-256 with `ccu-native-checksums.txt` from the same build. Extract the ZIP and keep `NOTICE.txt` with the binaries. The Mac app is ad-hoc signed. The Windows build has no publisher signature. A checksum verifies file consistency only.
+Compare the archive SHA-256 with `ccu-native-checksums.txt` from the same build. Extract the ZIP and keep `ccu-licenses.txt` with the binaries. The Mac app is ad-hoc signed. The Windows build has no publisher signature. A checksum verifies file consistency only.
 
 On a disposable machine with an existing editable Claude Desktop installation, open `Install.app` or `Install.exe`. Confirming setup closes Claude, applies the patch and reopens it. Cancel exits before modifying Claude. The Windows preview cannot patch a protected WindowsApps installation directly.
 

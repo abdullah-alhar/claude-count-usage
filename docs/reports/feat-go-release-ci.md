@@ -1,23 +1,23 @@
 ## Branch
-`feat/go-release-ci` · [Draft PR #11](https://github.com/abdullah-alhar/claude-count-usage/pull/11)
+`feat/go-release-ci` · [Draft PR #11](https://github.com/abdullah-alhar/claude-count-usage/pull/11) · `2.0.2`
 
 ## Summary
-Bumped the tracker and embedded Go payload to `2.0.2`. Added Go CI, macOS fixture validation, four CLI builds, checksums and license notices. The CLI is ported. Standard installers and scheduled repair still require Node.js. The widget and in-app updater still use JavaScript.
+Combined the native Go work with the release branch. The four native installer previews and standalone CLIs support installation and scheduled repair without external Node.js. Existing installers remain available. The widget and in-app updates still run in JavaScript.
 
 ## Files changed
-Updated the workflows, release scripts, version files, tests, README, privacy and security policies, and this report. The existing MIT license and 2026 Abdullah Alhar copyright remain current.
+Updated the Go CLI, scheduler, macOS launch check, updater, tests, version files, build and release scripts, CI, README, privacy and security policies, and this report.
 
 ## How verified
-Local Node tests, 96 JavaScript syntax checks, 14 Go packages and Go vet passed. Verified four checksums, both license notices and a signed update using a disposable key. Tested patching, signing and restoration on a temporary macOS app.
+Local Node tests, 96 JavaScript syntax checks, 14 Go packages, GUI tests and Go vet passed. Verified both Mac signatures, eight checksums and matching CLI bytes in all four ZIPs. Rehearsed a signed `2.0.2` update with a disposable key. [Hosted checks](https://github.com/abdullah-alhar/claude-count-usage/pull/11/checks) cover Apple Silicon, Intel Mac, Windows and Linux.
 
 ## Not verified
-No live Claude lifecycle, Windows hardware test or production publication. [PR checks](https://github.com/abdullah-alhar/claude-count-usage/pull/11/checks) track hosted validation.
+No live Claude installation, launch, scheduled repair or removal on macOS or Windows. No production signing or publication.
 
 ## Risks
-The signing environment now accepts `main` and `v*` tags. GitHub rejected the Actions tag-creation exception. An admin must create the tag. No release was published.
+The Mac previews are ad-hoc signed and the Windows previews are unsigned. Existing Node repair agents require re-registration to switch to Go.
 
 ## Noticed but not touched
-Go skips the launch self-test and lacks the JavaScript syntax preflight.
+The repository still requires an admin to create version tags.
 
 ## Suggested next step
-After review, green CI and merge, an admin can push `v2.0.2` at the merged commit to trigger publication. For a Node-free installation, migrate the launchers and scheduled repair to Go and validate on disposable Macs and Windows machines.
+Validate the native previews on disposable machines before making them the default. After review and merge, an admin can push `v2.0.2` at the merged commit to trigger publication.

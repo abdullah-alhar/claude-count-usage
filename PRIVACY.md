@@ -37,7 +37,7 @@ The tracker processes usage readings and token counts inside Claude Desktop. No 
 
 ## Desktop tools and scheduled repair
 
-The standalone Go CLI and the Node.js installers inspect local app files, versions and installation paths. Installation and repair commands that download Claude Desktop contact Anthropic and its download servers. Those servers can see your IP address and the requested platform or download. Scheduled self-heal uses local files and does not download Claude Desktop.
+The native installer, Go CLI and Node.js installers inspect local app files, versions and installation paths. Installation and repair commands that download Claude Desktop contact Anthropic and its download servers. Those servers can see your IP address and the requested platform or download. Scheduled self-heal uses local files and does not download Claude Desktop.
 
 The tools may keep local backups, runtime files and repair logs under the ClaudeCountUsage data folder. These files are separate from extension storage. Review local paths and diagnostics before sharing a report.
 
