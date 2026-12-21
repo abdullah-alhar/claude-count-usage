@@ -17,6 +17,7 @@ Created by [Abdullah Alhar](https://github.com/abdullah-alhar).
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Privacy](#privacy)
+- [Static Go CLI](#static-go-cli-ccu)
 - [License](#license)
 
 ---
@@ -95,6 +96,24 @@ node desktop-injector.js doctor
 ```
 
 Check the Claude version, patch marker, ASAR header hash against Info.plist, code signature, quarantine attributes and self-heal registration. The report includes the latest Claude crash filename and up to 50 lines of heal.log. It does not open crash reports, change Claude or register a job. An unavailable check means the command could not verify that item. Review log lines for private details before sharing.
+
+## Static Go CLI (`ccu`)
+
+The installer, healer, doctor and updater are also available as one stdlib-only static Go binary at `./cmd/ccu`. It embeds the same extension, heal, updater and wrapper payload files as the Node installer and supports the same command names (`install`, `patch`, `unpatch`, `check`, `locate`, `doctor`, `delete`, `update`, `--heal`, `--heal-status`, `status`, `enable-heal`, `disable-heal`, `--enable-heal-only`, `--disable-heal`). Node.js remains required for the registered self-heal agent and installer scripts unless `CCU_NODE_PATH` points to a Node executable.
+
+```sh
+go build -o ccu ./cmd/ccu
+go test -count=1 ./internal/... ./payload ./cmd/...
+```
+
+Cross-compile targets: `GOOS=darwin GOARCH=arm64`, `GOOS=darwin GOARCH=amd64`, `GOOS=windows GOARCH=amd64`, `GOOS=windows GOARCH=arm64`.
+
+| Platform | Build | Real-hardware testing |
+|---|---|---|
+| macOS arm64 / amd64 | Supported | Installer/patch/heal safety gates still apply; do not run live against your real Claude.app during development |
+| Windows amd64 / arm64 | Builds and unit tests only | **Untested on real Windows hardware.** `ccu doctor`, `ccu status` and heal status print this warning. `ccu enable-heal` / `--enable-heal-only` refuse on Windows unless `--i-know-this-is-untested` is passed. |
+
+On Windows, the Go launchers and Windows-specific paths (`rename` retry, UTF-16LE extension IDs, `schtasks` registration) have not been exercised on a real Windows machine. macOS and Windows heal operations keep the existing safety rules: heal never downloads, closes or opens Claude, or patches while Claude may be running; when in doubt it defers with exit code 75. The Go `LaunchSelfTest` path intentionally skips launching Claude and returns a passing skipped result rather than launching the user's app; this differs from the Node self-test and needs a design decision before relying on it for live Windows/macOS installs.
 
 ## Building an update
 
