@@ -14,7 +14,7 @@ real machine.
 - [x] Stage 5 — `internal/heal` runner, lock, logger, scheduler, status, agent management
 - [x] Stage 6 — `internal/doctor` read-only output/redaction parity
 - [x] Stage 7 — `internal/update` ZIP/checksum/Ed25519/atomic swap/state/cache + payload embedding
-- [ ] Stage 8 — `cmd/ccu` CLI wiring, README untested warning, full gate and report
+- [x] Stage 8 — `cmd/ccu` CLI wiring, README untested warning, final gate and report
 
 ## Findings needing a design decision
 
@@ -27,6 +27,27 @@ real machine.
   produce an update package. Options: accept and document this narrow parity
   difference, allow a Go JS parser dependency, or add a Node/doctor preflight
   check in a later stage.
+
+- **`LaunchSelfTest` intentionally skips launching Claude:** Node's
+  `launchSelfTest` starts Claude and waits for a window; the Go port cannot
+  launch the user's real Claude during development, so
+  `platform.LaunchSelfTest` validates arguments/environment and returns
+  `{OK: true, Skipped: true}` on non-darwin and `CCU_SKIP_SELFTEST=1`, without
+  launching Claude. This is a safety decision, not byte-for-byte parity; a
+  live-release policy decision is needed before relying on Go self-test in
+  production (Node's launch/close path remains the reference).
+- **Self-heal registration still uses Node JS:** `RegisterHealScheduler` copies
+  the Node `desktop-injector.js`/`heal/*.js` runtime files and requires an
+  absolute executable Node path (`CCU_NODE_PATH` or `node` in PATH). The Go
+  `ccu --heal` path works for manual/CLI invocation, but replacing the
+  registered agent with a native Go scheduler entry would be a separate design
+  change.
+- **Windows implementation is untested on real hardware:** Windows build-tagged
+  code (process listing, detached launch, UTF-16LE extension IDs, rename retry,
+  `schtasks`, MSIX restore) cross-compiles and passes fixture tests only.
+  `ccu enable-heal`/`--enable-heal-only` refuses on Windows unless
+  `--i-know-this-is-untested` is supplied, and doctor/status append the
+  untested warning.
 
 ## Carryover notes
 
@@ -118,3 +139,34 @@ real machine.
   58 `--- PASS` lines; `node --check` 96 JS files (including payload copies);
   `npm test` exit 0 with temp HOME/TMPDIR; real ClaudeCountUsage and
   LaunchAgents before/after listings identical.
+
+### Stage 8
+
+- Added `internal/app` (`app.go`, `actions.go`, `runner.go`) and `cmd/ccu`
+  (`main.go`) wiring every Node CLI command: `install`, `patch`, `unpatch`,
+  `check`, `locate`, `doctor`, `delete`, `update`, `--heal`, `--heal-status`,
+  `status`, `--enable-heal-only`/`enable-heal`, `--disable-heal`/`disable-heal`,
+  `--print-only`, `--with-heal`, and `--mac-install-worker`. Added embedded
+  payload materialization into an isolated temp directory per `ccu` run,
+  macOS worker logging/error rendering, non-darwin runtime-root pinning,
+  detached Claude restart helpers (`launch_unix.go`, `launch_windows.go`), and
+  `platform.UpdateWindowsExeIntegrityWithHooks` for Windows non-heal/heal
+  integrity retries with fail-closed running checks.
+- Added safe fixture tests in `internal/app` and `cmd/ccu` covering CLI
+  dispatch/aliases/usage, dry-run heal and isolated overrides, heal rollback
+  and static verification failures, install self-test rollback, direct
+  finalize notify/rollback, check/locate/delete/update/unpatch fixture paths,
+  macOS worker wrapper logs/permission hint/error handling, detached launch
+  hooks, Windows restore stream/env replacement and failures, and `runArgs`
+  usage/print-only output. No live Claude, LaunchAgent, installer or network
+  operation is performed by the new tests.
+- Updated `README.md` with the Go CLI build targets, per-OS status and Windows
+  untested warning. Added only `test:go` to `package.json`; existing Node
+  installer/UI payload files were not modified.
+- Gate (with temp `HOME`/`TMPDIR` and `GOPROXY=off GOTOOLCHAIN=local`):
+  `gofmt -l` clean; `go vet` clean for `darwin/amd64` and `windows/amd64` on
+  `./internal/... ./payload ./cmd/...`; cross-builds ok for darwin
+  arm64/amd64 and windows amd64/arm64; `go test -count=1 ./...` ok; old
+  `go test -count=1 -v tests/go-parity/*_test.go` 58 `--- PASS` lines;
+  `node --check` 96 JS files; `npm test` exit 0 (13 security/usage tests);
+  real ClaudeCountUsage and LaunchAgents listings identical before/after.

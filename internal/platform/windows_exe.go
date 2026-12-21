@@ -138,13 +138,43 @@ func PatchWindowsExeBytes(exeBuf []byte, oldHash, newHash string, logf func(stri
 	return buf, replaced, nil
 }
 
+// WindowsExeIntegrityOptions configures UpdateWindowsExeIntegrityWithHooks.
+type WindowsExeIntegrityOptions struct {
+	HealMode     bool
+	CheckRunning func() bool
+	CloseRunning func()
+	Platform     string
+	Logf         func(string)
+	Sleep        func(int)
+}
+
 // UpdateWindowsExeIntegrity mirrors updateWindowsExeIntegrity; callers only invoke it on Windows.
 func UpdateWindowsExeIntegrity(appPath, asarPath string, healMode bool, checkRunning func() bool, platform string, logf func(string)) error {
+	return UpdateWindowsExeIntegrityWithHooks(appPath, asarPath, WindowsExeIntegrityOptions{
+		HealMode: healMode, CheckRunning: checkRunning, Platform: platform, Logf: logf,
+	})
+}
+
+// UpdateWindowsExeIntegrityWithHooks mirrors updateWindowsExeIntegrity with injectable
+// process-close and sleep hooks for tests. The Windows write path is untested on real hardware.
+func UpdateWindowsExeIntegrityWithHooks(appPath, asarPath string, opts WindowsExeIntegrityOptions) error {
+	platform := opts.Platform
 	if platform == "" {
 		platform = "win32"
 	}
+	logf := opts.Logf
 	if logf == nil {
 		logf = func(string) {}
+	}
+	closeRunning := opts.CloseRunning
+	if closeRunning == nil {
+		closeRunning = func() {
+			CloseRunningClaude(platform, DefaultRunner(), DefaultRunner(), nil)
+		}
+	}
+	sleep := opts.Sleep
+	if sleep == nil {
+		sleep = SleepSync
 	}
 	newHash, err := ComputeAsarHeaderHash(asarPath)
 	if err != nil {
@@ -180,7 +210,7 @@ func UpdateWindowsExeIntegrity(appPath, asarPath string, healMode bool, checkRun
 	}
 	attempts := 0
 	for {
-		if healMode && checkRunning != nil && checkRunning() {
+		if opts.HealMode && opts.CheckRunning != nil && opts.CheckRunning() {
 			return &patch.ClaudeRunningError{}
 		}
 		err := os.WriteFile(exePath, newBuf, 0o644)
@@ -193,12 +223,14 @@ func UpdateWindowsExeIntegrity(appPath, asarPath string, healMode bool, checkRun
 			logf("  Warning: Could not write updated integrity to " + filepath.Base(exePath) + " (" + err.Error() + "). Continuing...")
 			return nil
 		}
-		if healMode {
-			if checkRunning != nil && checkRunning() {
+		if opts.HealMode {
+			if opts.CheckRunning != nil && opts.CheckRunning() {
 				return &patch.ClaudeRunningError{}
 			}
+		} else {
+			closeRunning()
 		}
-		SleepSync(300)
+		sleep(300)
 	}
 }
 

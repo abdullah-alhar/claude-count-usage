@@ -61,6 +61,32 @@ func (ExecRunner) Run(command string, args []string, env []string) RunResult {
 	return RunResult{Stdout: out.String(), Stderr: errBuf.String(), Status: status}
 }
 
+// StreamRunner is implemented by runners that can stream child output to writers.
+type StreamRunner interface {
+	RunStream(command string, args []string, env []string, stdout, stderr io.Writer) RunResult
+}
+
+// RunStream runs a command with stdout/stderr connected to the provided writers.
+func (ExecRunner) RunStream(command string, args []string, env []string, stdout, stderr io.Writer) RunResult {
+	cmd := exec.Command(command, args...)
+	if len(env) > 0 {
+		cmd.Env = env
+	}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	status := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			status = exitErr.ExitCode()
+		} else {
+			return RunResult{Status: -1, Error: err}
+		}
+	}
+	return RunResult{Status: status}
+}
+
 // RunOptions carries optional process settings for commands that need a cwd or a replaced environment.
 type RunOptions struct {
 	Cwd        string
@@ -1189,15 +1215,23 @@ func VerifyMacHealStatic(appPath, asarPath, expectedPatchVersion string, checkPa
 		}
 		return VerifyResult{OK: false, FailedCheck: "marker", Reason: fmt.Sprintf("checkPatch returned %s: %s", state, details)}
 	}
-	plistHash, hashErr := func() (string, error) {
-		return readPlistHashFn(appPath), nil
+	var plistHash, headerHash, integrityErr string
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				integrityErr = fmt.Sprint(r)
+			}
+		}()
+		plistHash = readPlistHashFn(appPath)
+		var err error
+		headerHash, err = computeHashFn(asarPath)
+		if err != nil {
+			integrityErr = err.Error()
+		}
 	}()
-	_ = plistHash
-	headerHash, err := computeHashFn(asarPath)
-	if err != nil {
-		return VerifyResult{OK: false, FailedCheck: "plist-integrity", Reason: "Integrity hash check failed: " + err.Error()}
+	if integrityErr != "" {
+		return VerifyResult{OK: false, FailedCheck: "plist-integrity", Reason: "Integrity hash check failed: " + integrityErr}
 	}
-	plistHash = readPlistHashFn(appPath)
 	if plistHash == "" || headerHash == "" || strings.ToLower(plistHash) != strings.ToLower(headerHash) {
 		missing := func(s string) string {
 			if s == "" {
@@ -1208,8 +1242,19 @@ func VerifyMacHealStatic(appPath, asarPath, expectedPatchVersion string, checkPa
 		return VerifyResult{OK: false, FailedCheck: "plist-integrity",
 			Reason: fmt.Sprintf("Info.plist ElectronAsarIntegrity (%s) does not match ASAR header hash (%s)", missing(plistHash), missing(headerHash))}
 	}
-	_ = hashErr
-	cr := codesignFn(appPath)
+	var cr RunResult
+	var codesignErr string
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				codesignErr = fmt.Sprint(r)
+			}
+		}()
+		cr = codesignFn(appPath)
+	}()
+	if codesignErr != "" {
+		return VerifyResult{OK: false, FailedCheck: "codesign", Reason: "codesign verify threw: " + codesignErr}
+	}
 	if cr.Error != nil {
 		return VerifyResult{OK: false, FailedCheck: "codesign", Reason: "codesign verify threw: " + cr.Error.Error()}
 	}
