@@ -342,7 +342,7 @@ func CollectHealStatus(opts StatusOptions) HealStatus {
 	installedPatchVersion := ""
 	for _, name := range HealModuleFiles {
 		full := filepath.Join(healDir, name)
-		present := !missingSet[filepath.Join("heal", name)]
+		present := !missingSet["heal/"+name]
 		healFilePresence[name] = present
 		if present && name == "check.js" {
 			if data, err := os.ReadFile(full); err == nil {
