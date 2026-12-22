@@ -310,7 +310,7 @@ func TestDoctorHealthyParityAndReadOnly(t *testing.T) {
 	text, calls := assertDoctorParity(t, repo, f, true, replies, false)
 	for _, want := range []string{
 		"=== Claude Count Usage doctor (read-only) ===",
-		"Claude app: ~/Applications/Claude.app",
+		"Claude app: ~" + strings.TrimPrefix(f.app, f.home),
 		"Patch state: patched (Marker matches patchVersion " + asar.PatchVersion + ")",
 		"Claude version: 19.1.2",
 		"Info.plist ASAR SHA-256: " + f.hash,
@@ -509,7 +509,7 @@ func TestDoctorMissingAsarDefaultLocateParity(t *testing.T) {
 	replies := defaultReplies(f.hash)
 	text, _ := assertDoctorParity(t, repo, f, true, replies, true)
 	for _, want := range []string{
-		"Claude app: ~/Applications/Claude.app",
+		"Claude app: ~" + strings.TrimPrefix(f.app, f.home),
 		"Patch state: missing",
 		"Claude version: 19.1.2",
 		"Integrity: unknown",

@@ -93,7 +93,7 @@ func TestCheckLocateAndUpdate(t *testing.T) {
 		if !strings.Contains(f.out.String(), "Updated tracker files to 2.0.2. Restart Claude Desktop to use them.") {
 			t.Fatalf("unexpected update output %q", f.out.String())
 		}
-		wantRoot := filepath.Join(f.home, ".config", "ClaudeCountUsage")
+		wantRoot := f.home + "/.config/ClaudeCountUsage"
 		if captured.ZipPath != zipPath || captured.Sha256 != hash || captured.Version != "2.0.2" || captured.Root != wantRoot {
 			t.Fatalf("unexpected ApplyZipOptions %+v (want root %s)", captured, wantRoot)
 		}
@@ -147,7 +147,7 @@ func TestPatchInstallUnpatchNonDarwin(t *testing.T) {
 		if closeCalls != 1 || patchCalls != 1 || launchCalls != 1 {
 			t.Fatalf("close=%d patch=%d launch=%d", closeCalls, patchCalls, launchCalls)
 		}
-		if runtimeRoot != filepath.Join(f.home, ".config", "ClaudeCountUsage") {
+		if runtimeRoot != f.home+"/.config/ClaudeCountUsage" {
 			t.Fatalf("unexpected runtime root %q", runtimeRoot)
 		}
 	})
@@ -212,7 +212,7 @@ func TestPatchInstallUnpatchNonDarwin(t *testing.T) {
 				t.Fatalf("install output missing %q: %q", want, out)
 			}
 		}
-		if closeCalls != 1 || runtimeRoot != filepath.Join(f.home, ".config", "ClaudeCountUsage") {
+		if closeCalls != 1 || runtimeRoot != f.home+"/.config/ClaudeCountUsage" {
 			t.Fatalf("close=%d root=%q", closeCalls, runtimeRoot)
 		}
 		got, err := os.ReadFile(asarPath)
@@ -245,7 +245,7 @@ func TestPatchInstallUnpatchNonDarwin(t *testing.T) {
 		original := buildAsarBytes(t, false)
 		writeTestFile(t, asarPath, buildAsarBytes(t, true), 0o644)
 		writeTestFile(t, asarPath+".original", original, 0o644)
-		root := filepath.Join(f.home, ".config", "ClaudeCountUsage")
+		root := f.home + "/.config/ClaudeCountUsage"
 		writeTestFile(t, filepath.Join(root, "marker"), []byte("x"), 0o644)
 		f.app.LocateClaudeFn = func() *locate.Install { return testInstall("linux", appPath, asarPath, true) }
 		closeCalls := 0
@@ -291,7 +291,7 @@ func TestDeleteAndRestore(t *testing.T) {
 		appPath := filepath.Join(f.home, "fixture", "Claude.app")
 		asarPath := filepath.Join(appPath, "Contents", "Resources", "app.asar")
 		writeFixtureAsar(t, asarPath, true)
-		root := filepath.Join(f.home, ".config", "ClaudeCountUsage")
+		root := f.home + "/.config/ClaudeCountUsage"
 		writeTestFile(t, filepath.Join(root, "state.json"), []byte("{}"), 0o644)
 		f.errOut.Reset()
 		f.out.Reset()
