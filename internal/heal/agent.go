@@ -367,7 +367,7 @@ func EnableHealScheduler(opts EnableOptions) (EnableResult, error) {
 		if opts.NativeAgent != "" {
 			opts.Stdout(fmt.Sprintf("After copying, before registration: %q --heal --dry-run", plan.ScriptPath))
 		} else if opts.SelfCheck {
-			opts.Stdout(fmt.Sprintf("After copying, before registration: %q %q --heal --dry-run (isolated temporary directory)", opts.NodePath, plan.ScriptPath))
+			opts.Stdout(fmt.Sprintf(`After copying, before registration: "%s" "%s" --heal --dry-run (isolated temporary directory)`, opts.NodePath, plan.ScriptPath))
 		}
 		opts.Stdout(FormatHealRegistrationPreview(plan))
 		return EnableResult{Platform: opts.Platform, Registered: false, PrintOnly: true, Plan: plan}, nil

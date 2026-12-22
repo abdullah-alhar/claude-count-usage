@@ -240,8 +240,8 @@ process.stdout.write(JSON.stringify({
   lockKeys: Object.keys(lockData), lockCreatedAt: lockData.createdAt,
   lockReleased: !fs.existsSync(cfg.lockPath),
   notifyOk, notifyOther, notifyCalls,
-  derivedApp: r.deriveAppPathFromAsar('/tmp/Claude.app/Contents/Resources/app.asar'),
-  derivedWin: r.deriveAppPathFromAsar('/tmp/app-1.2/resources/app.asar'),
+  derivedApp: r.deriveAppPathFromAsar(cfg.macArchive),
+  derivedWin: r.deriveAppPathFromAsar(cfg.winArchive),
   kindOther: r.classifyInstallKind(null),
   kindPortable: r.classifyInstallKind({ portable: true }),
   kindMsix: r.classifyInstallKind({ protected: true }),
@@ -249,11 +249,15 @@ process.stdout.write(JSON.stringify({
 }));
 `
 	nodeDir := t.TempDir()
+	macArchive := filepath.Join(nodeDir, "Claude.app", "Contents", "Resources", "app.asar")
+	winArchive := filepath.Join(nodeDir, "app-1.2", "resources", "app.asar")
 	now := int64(1766275200123)
 	payload := map[string]any{
-		"logPath":  filepath.Join(nodeDir, "logs", "heal.log"),
-		"lockPath": filepath.Join(nodeDir, "heal.lock"),
-		"now":      now,
+		"logPath":    filepath.Join(nodeDir, "logs", "heal.log"),
+		"lockPath":   filepath.Join(nodeDir, "heal.lock"),
+		"now":        now,
+		"macArchive": macArchive,
+		"winArchive": winArchive,
 	}
 	out := runNodeJSON(t, repoRoot, script, payload)
 	var ref struct {
@@ -329,10 +333,10 @@ process.stdout.write(JSON.stringify({
 	if strings.Join(notifyFake.calls, "\n") != strings.Join(wantNotify, "\n") {
 		t.Fatalf("notify calls mismatch\nGO:\n%v\nNODE:\n%v", notifyFake.calls, wantNotify)
 	}
-	if DeriveAppPathFromAsar("/tmp/Claude.app/Contents/Resources/app.asar") != ref.DerivedApp {
+	if DeriveAppPathFromAsar(macArchive) != ref.DerivedApp {
 		t.Fatalf("derived app mismatch")
 	}
-	if DeriveAppPathFromAsar("/tmp/app-1.2/resources/app.asar") != ref.DerivedWin {
+	if DeriveAppPathFromAsar(winArchive) != ref.DerivedWin {
 		t.Fatalf("derived win mismatch")
 	}
 	if ClassifyInstallKind(nil) != ref.KindOther ||

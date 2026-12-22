@@ -39,7 +39,7 @@ func LocateDoctorApp(homedir string, fs locate.FS) *locate.Install {
 	if fs == nil {
 		fs = locate.OSFS{}
 	}
-	paths := []string{"/Applications/Claude.app", locate.JoinPosix(homedir, "Applications", "Claude.app")}
+	paths := []string{"/Applications/Claude.app", filepath.Join(homedir, "Applications", "Claude.app")}
 	found := locate.ResolveInstall(locate.Deps{
 		Platform:    "darwin",
 		Home:        homedir,
@@ -53,7 +53,7 @@ func LocateDoctorApp(homedir string, fs locate.FS) *locate.Install {
 		if fs.Exists(appPath) {
 			return &locate.Install{
 				AppPath:  appPath,
-				AsarPath: locate.JoinPosix(appPath, "Contents", "Resources", "app.asar"),
+				AsarPath: filepath.Join(appPath, "Contents", "Resources", "app.asar"),
 				Platform: "darwin",
 			}
 		}

@@ -19,7 +19,7 @@ const {
 const HEAL_MODULE_FILES = ['check.js', 'runner.js', 'scheduler.js', 'status.js'];
 const RUNTIME_EXTRA_FILES = ['desktop-injector.js', 'wrapper-runtime.js', 'ccu-update.js'];
 
-const RUNTIME_FILES = [...RUNTIME_EXTRA_FILES, ...HEAL_MODULE_FILES.map(name => path.join('heal', name))];
+const RUNTIME_FILES = [...RUNTIME_EXTRA_FILES, ...HEAL_MODULE_FILES.map(name => 'heal/' + name)];
 
 function isFile(file, fsImpl) {
   try { return !!file && fsImpl.statSync(file).isFile(); } catch { return false; }
@@ -147,7 +147,7 @@ function collectHealStatus({
   let installedPatchVersion = null;
   for (const name of HEAL_MODULE_FILES) {
     const full = path.join(healDir, name);
-    const present = !missingRuntimeFiles.includes(path.join('heal', name));
+    const present = !missingRuntimeFiles.includes('heal/' + name);
     healFiles[name] = present;
     if (present && name === 'check.js') {
       try {

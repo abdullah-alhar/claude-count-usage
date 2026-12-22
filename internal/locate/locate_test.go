@@ -140,7 +140,7 @@ func TestLocateClaudeDarwinAndWindows(t *testing.T) {
 		MacAppPaths: []string{filepath.Join(home, "Applications", "Claude.app")},
 		FS:          OSFS{},
 	})
-	if got == nil || got.AsarPath != asar || got.AppPath != filepath.Join(home, "Applications", "Claude.app") {
+	if got == nil || filepath.Clean(got.AsarPath) != asar || got.AppPath != filepath.Join(home, "Applications", "Claude.app") {
 		t.Fatalf("unexpected darwin locate %+v", got)
 	}
 

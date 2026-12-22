@@ -440,19 +440,21 @@ func TestStatusMissingAndDisabledOutputs(t *testing.T) {
 }
 
 func TestValidateLaunchAgentPathsAndPlanPreview(t *testing.T) {
-	v := ValidateLaunchAgentPaths("node", "rel.js", "/root/heal-agent")
+	home := t.TempDir()
+	agent := filepath.Join(home, "heal-agent")
+	node := filepath.Join(home, "bin", "node")
+	v := ValidateLaunchAgentPaths("node", "rel.js", agent)
 	if v.OK || len(v.Errors) != 2 {
 		t.Fatalf("expected 2 path errors, got %#v", v)
 	}
-	v = ValidateLaunchAgentPaths("/bin/node", "/root/heal-agent/../outside.js", "/root/heal-agent")
+	v = ValidateLaunchAgentPaths(node, agent+string(filepath.Separator)+".."+string(filepath.Separator)+"outside.js", agent)
 	if v.OK || len(v.Errors) != 1 {
 		t.Fatalf("expected containment error, got %#v", v)
 	}
-	home := t.TempDir()
 	root := filepath.Join(home, "root")
 	plan, err := BuildHealRegistrationPlan(PlanOptions{
 		Platform: "darwin", SourceDir: filepath.Join(home, "src"), Root: root,
-		NodePath: "/usr/bin/node", Home: home, Env: func(string) string { return "" },
+		NodePath: node, Home: home, Env: func(string) string { return "" },
 	})
 	if err != nil {
 		t.Fatal(err)
