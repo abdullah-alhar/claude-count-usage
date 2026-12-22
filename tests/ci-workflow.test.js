@@ -17,3 +17,10 @@ test('vets every platform', () => {
     assert.ok(step.includes(t), t);
   }
 });
+
+test('downloads all Go modules before going offline', () => {
+  const download = step.indexOf('go mod download');
+  assert.ok(download !== -1, 'go mod download is missing');
+  assert.ok(download < step.indexOf('go test'), 'download must come first');
+  assert.match(step, /GOPROXY=https:\S+ go mod download/);
+});

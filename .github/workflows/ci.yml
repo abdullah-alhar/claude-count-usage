@@ -82,6 +82,7 @@ jobs:
           GOTOOLCHAIN: local
           GOPROXY: 'off'
         run: |
+          GOPROXY=https://proxy.golang.org,direct go mod download
           go test -count=1 ./internal/... ./payload ./cmd/...
           for target in darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 linux/amd64; do
             echo "vet $target"
