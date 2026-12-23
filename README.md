@@ -153,6 +153,7 @@ See [PRIVACY.md](PRIVACY.md) for full details.
 
 ## For developers
 
+- To install the version in a cloned or downloaded project folder on a Mac, double-click its `install.command`
 - [Docs index](docs/README.md), [roadmap](docs/ROADMAP.md) and [how to release](docs/RELEASING.md)
 - `npm test` runs the JavaScript tests and `npm run test:go` the Go tests
 - After changing shipped files, run `go run ./cmd/genpayload . payload/files`
