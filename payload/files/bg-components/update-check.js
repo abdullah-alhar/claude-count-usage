@@ -38,8 +38,10 @@ export function compareVersions(a, b) {
 // the release page, which lists both.
 export function pickDownloadUrl(release, platform) {
 	const assets = Array.isArray(release?.assets) ? release.assets : [];
-	const pattern = platform === 'mac' ? /mac|darwin|osx/i : platform === 'windows' ? /win/i : null;
-	const asset = pattern && assets.find(a => pattern.test(a?.name || '') && a.browser_download_url);
+	// Whole words only ("darwin" contains "win"), and only installers, never bare CLI binaries.
+	const pattern = platform === 'mac' ? /(?:^|[^a-z])(?:mac|macos|osx)(?:[^a-z]|$)/i
+		: platform === 'windows' ? /(?:^|[^a-z])(?:win|windows)(?:[^a-z]|$)/i : null;
+	const asset = pattern && assets.find(a => pattern.test(a?.name || '') && /installer/i.test(a.name) && a.browser_download_url);
 	return asset?.browser_download_url || release?.html_url || null;
 }
 
