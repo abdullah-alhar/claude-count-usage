@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.2 (not released yet)
+
+- The counter, hover cards and settings now match Claude's own look, in light and dark mode.
+- Point at a bar, the Peak badge or a button to see what it means, including estimated tokens and reset times. The expand arrow is gone.
+- Settings no longer jumps or flashes.
+- The header placement is used whenever there is room.
+- A short message replaces empty bars when there is no reading yet.
+- Fonts are no longer loaded from Google.
+- Preview: native installers and the `ccu` command, which do not need Node.js.
+
 ## 2.0.1
 
 - Session and weekly usage now appear together in the header, sidebar, or inside the chatbox.

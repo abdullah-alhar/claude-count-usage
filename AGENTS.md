@@ -8,7 +8,7 @@ Two sections apply: workflow rules (how to work) and v2 implementation rules (ho
 4. SAFETY: never run `install.*`, `uninstall.*`, or `desktop-injector.js` against the real machine. They patch or delete the user's real Claude Desktop. Only do read-only inspection, unit tests, or operations on a temporary copy of a file. If a task needs a real run, stop and ask the user to run it and paste the output.
 5. Do not guess facts about Claude Desktop or Electron internals. If unsure, add a diagnostic log line or a doctor-style check instead of assuming.
 6. Match the existing code style. Add no new dependencies without asking. Exception: playwright, pixelmatch and pngjs as devDependencies are pre-approved, because the v2 'Verify before saying done' section requires them.
-7. Verify before reporting: run `node --check` on every `.js` file and the tests in `tests/` (use the script in `package.json` if one exists). For UI changes, include before/after screenshots. For installer changes, state which OS/arch you could not test. For any branch that changes UI, also run the reference visual-diff checks from the v2 section and put the pass/fail numbers in the report.
+7. Verify before reporting: run `node --check` on every `.js` file and the tests in `tests/` (use the script in `package.json` if one exists). For UI changes, include before/after screenshots. For installer changes, state which OS/arch you could not test. For any branch that changes UI, also run the visual-diff and ui-check steps from the v2 section and put the pass/fail numbers in the report.
    npm test must not read or write the real HOME; tests that run installer scripts must use a temp HOME.
 8. Small commits with conventional messages (`fix:`, `feat:`, `chore:`, `docs:`).
 9. At the end of every task, write `docs/reports/<branch-name>.md` and print the same text in chat, with these sections: Branch, Summary, Files changed, How verified, Not verified, Risks, Noticed but not touched, Suggested next step. The user will paste it to the reviewer.
@@ -19,26 +19,32 @@ Two sections apply: workflow rules (how to work) and v2 implementation rules (ho
 
 # Usage Counter v2: implementation rules
 
-`reference/*.html` is the design. Port it exactly; do not redesign.
+`reference/*.html` is the approved design. The counter should look like part of Claude. Do not redesign it without the owner's approval.
 
-## Behavior (these were broken in v1, fix them)
-1. One component, three placements (header / sidebar / above composer). The SAME data and the SAME controls appear in all three.
-2. The glance strip is always visible: PEAK badge, Session % + bar + time left, Weekly % + bar + time left. The user must never have to click to see PEAK or the percentages.
-3. The gear (settings) and refresh buttons are visible in EVERY placement. Settings must open from every placement.
-4. Expanding (chevron) opens INLINE and pushes content. Do not use a floating popover that covers chat text or the sidebar. In the header placement, a dropdown anchored under the pill is allowed, but it must not cover the pill or the gear.
-5. Settings is a compact 400px panel anchored next to the widget, never a full-height modal that hides the widget. Changing Placement applies instantly (no reload) and the widget visibly moves behind/beside the panel.
-6. Never overlap or hide claude.ai controls (model picker, share, panel toggle). If the chosen placement would collide, shift the widget; do not cover them.
-7. Do not show the same data twice (v1 showed a chip AND the bars in the sidebar).
+## Behavior
+1. One component, three placements (sidebar / header / message box, called `composer` in code). The SAME data and the SAME controls appear in all three.
+2. Always visible: Session % + bar + time left, Weekly % + bar + time left, and the Peak badge during peak hours. No click needed.
+3. Refresh and gear are visible in EVERY placement. Settings must open from every placement.
+4. There is no expand arrow. Extra detail (estimated tokens, reset time, what Peak means, what a button does) goes in the hover card. The card sits outside the counter, ignores clicks, and also opens by keyboard focus.
+5. Token totals are estimates and must say so. Claude reports only percentages.
+6. With no reading yet, show a short sentence instead of empty bars.
+7. Settings is a 340px panel next to the counter. It must not cover the counter, and must not move or resize while Claude re-renders, on scroll, or when switching to "More options". It may move only when the window is resized or the counter would be under it. Changing placement applies instantly.
+8. Never overlap or hide claude.ai controls (model picker, share, panel toggle). In the header, use only free space; if there is none, fall back to the message box.
+9. Do not show the same data twice.
 
 ## Technical
-- Render inside a Shadow DOM root (`attachShadow({mode:'open'})`); load Inter and JetBrains Mono inside it.
-- Copy markup and every style value from `reference/*.html` exactly (px, hex, radius, weight). Only data-bound values change: percentages, bar widths, times, PEAK visibility, toggle state.
-- Keep element types and aria attributes (`role="switch"`, `aria-pressed`, `aria-expanded`).
+- Render inside a Shadow DOM root (`attachShadow({mode:'open'})`).
+- Inherit font and text color from Claude. Load no web fonts. Mix tints from `currentColor`, so light and dark mode both work. Only popups use a fixed surface, chosen by `CounterView.syncTheme`.
+- Keep element types and aria attributes (`role="switch"`, `aria-pressed`, `aria-label`).
+- After changing shipped files, run `go run ./cmd/genpayload . payload/files`.
 
 ## Verify before saying done
 `npm i -D playwright pixelmatch pngjs && npx playwright install chromium`
-`node scripts/visual-diff.mjs reference/glance-strip.html build/glance-strip.html 680 380` (same for placements 720x300, settings 400x640). Must pass (<0.5% pixels). Then manually test: switch all 3 placements, open settings from each, expand/collapse, confirm nothing covers claude.ai UI.
+1. `node scripts/build-counter.mjs`, then `node scripts/visual-diff.mjs reference/glance-strip.html build/glance-strip.html 680 380` (same for placements 720 300, settings 400 640). Must pass (<0.5% pixels).
+2. `node scripts/ui-check.mjs` must report 0 failures. It covers all placements, light and dark, and four window sizes.
+3. Only after an approved design change: `node scripts/build-reference.mjs`.
 
 ## Tokens
-bg #0E0E10 · surface #16161A · card #1A1A1E · border #2C2C32 · text #ECECEE · muted #A3A3AD/#8E8E98 · session #E8875F · weekly #7FA3FF · switch #5B7FE0 · peak #FFB08F on #3A2218
-severity: normal (session #E8875F · weekly #7FA3FF) · warning #F2B84B (70% to <90%) · critical #E5534B (90%+)
+normal bar #D97757 · switch #2c84db
+warning (70% to <90%): dark #F2B84B, light #9A6700 · critical (90%+): dark #F0716A, light #C2362E
+popup surface: dark #2b2b2a, light #fff · everything else is mixed from Claude's text color

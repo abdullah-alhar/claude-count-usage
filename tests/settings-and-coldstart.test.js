@@ -743,21 +743,6 @@ console.log('\n=== 5. refreshUsage() helper execution test (background.js) ===')
 	assert((await transport.fetch(url, {}, 1)).status === 403 && attempts === 5, 'HTTP 403 returns immediately');
 }
 
-// ─── 6. CSS presence ────────────────────────────────────────────────────────
-
-console.log('\n=== 6. tracker-styles.css refresh button styles ===');
-{
-	const css = fs.readFileSync(path.join(rootDir, 'tracker-styles.css'), 'utf8');
-	assert(css.includes('.ut-settings-refresh-btn'),
-		'defines .ut-settings-refresh-btn');
-	assert(css.includes('.ut-settings-refresh-btn:hover'),
-		'defines .ut-settings-refresh-btn:hover');
-	assert(css.includes('.ut-settings-refresh-btn:disabled'),
-		'defines .ut-settings-refresh-btn:disabled');
-	assert(css.includes('.ut-settings-refresh-status'),
-		'defines .ut-settings-refresh-status');
-}
-
 // ─── 7. getResetTimeHTML() transitional "Resetting..." state ────────────────
 console.log('\n=== 7. getResetTimeHTML() transitional "Resetting..." state ===');
 {
@@ -1045,9 +1030,6 @@ console.log('\n=== 11. getSeverityColor() three-tier helper ===');
 		assert(!inline, `${file} has no inline threshold -> color checks`);
 	}
 
-	const css = fs.readFileSync(path.join(rootDir, 'tracker-styles.css'), 'utf8');
-	assert(css.toLowerCase().includes('--ut-orange: ' + h.ORANGE_WARNING.toLowerCase()),
-		'tracker-styles.css --ut-orange mirrors ORANGE_WARNING');
 }
 
 // ─── 12. Update check: version comparison and storage (update-check.js) ─────

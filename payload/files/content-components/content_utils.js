@@ -8,7 +8,6 @@ const BLUE_HIGHLIGHT = "#2c84db";
 const RED_WARNING = "#de2929";
 // Amber picked to sit in the same contrast band as BLUE_HIGHLIGHT on both claude.ai themes
 // (~3.2:1 on the light background, ~3.9:1+ on the dark one) while staying clearly apart from red.
-// Mirrored as --ut-orange in tracker-styles.css.
 const ORANGE_WARNING = "#dd6b0a";
 // SUCCESS_GREEN means "resetting / cached / done" and is deliberately not part of the severity scale.
 const SUCCESS_GREEN = "#22c55e";

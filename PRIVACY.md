@@ -9,7 +9,7 @@
 
 Claude Count Usage tracks how much of your Claude.ai token quota you have used. It shows two things only:
 
-1. **Usage bars in the sidebar, header, or chatbox** — Session (5h window) and Weekly percentage with progress bars and reset timers
+1. **Usage bars in the sidebar, header, or message box** — Session (5h window) and Weekly percentage with progress bars and reset timers
 2. **Top-bar stats** — Conversation context length in tokens, credit cost of the next message, and cache expiry time
 
 ---
@@ -20,7 +20,7 @@ Claude Count Usage tracks how much of your Claude.ai token quota you have used. 
 
 The tracker processes usage readings and token counts inside Claude Desktop. No analytics service is contacted. The tracker also makes the following external requests.
 
-- **Update check (on by default, can be turned off):** a plain `GET https://api.github.com/repos/abdullah-alhar/claude-count-usage/releases/latest` every 12 hours, or when you click *Check for updates now*. If the release ships an update manifest (`latest.json`), the same check also reads it to show the changelog and enable the one-click update. Nothing is sent with these requests — no identifiers, no usage data, no cookies. GitHub sees an ordinary request from your IP address, as with any web page. Turn it off under **Settings → Advanced**; the manual button still works.
+- **Update check (on by default, can be turned off):** a plain `GET https://api.github.com/repos/abdullah-alhar/claude-count-usage/releases/latest` every 12 hours, or when you click *Check for updates now*. If the release ships an update manifest (`latest.json`), the same check also reads it to show the changelog and enable the one-click update. Nothing is sent with these requests — no identifiers, no usage data, no cookies. GitHub sees an ordinary request from your IP address, as with any web page. Turn it off under **Settings → More options**; the manual button still works.
 - **Installing an update (only when you click *Update now*):** the tracker downloads the release's `ccu-extension.zip` from GitHub, asks you to confirm the new version, checks the release SHA-256 and verifies the detached Ed25519 signature with the public key included in the installed tracker, and writes it to your own user folder. No account data or usage information is included or sent.
 
 | Data | What happens to it |
@@ -41,7 +41,7 @@ The tools may keep local backups, runtime files and repair logs under the Claude
 
 ## Debug logs
 
-Tracker debug logging and detailed network diagnostics are off by default. You can enable them in Settings. Detailed diagnostics keep redacted request metadata on your device. Request and response bodies, cookies, authorization values, and conversation text are excluded. Copying a diagnostic report places it on your clipboard. Claude Desktop also writes a local startup timing log with redacted details.
+Tracker debug logging and detailed network diagnostics are off by default. You can enable them in **Settings → More options**. Detailed diagnostics keep redacted request metadata on your device. Request and response bodies, cookies, authorization values, and conversation text are excluded. Copying a diagnostic report places it on your clipboard. Claude Desktop also writes a local startup timing log with redacted details.
 
 ## What the Extension Reads
 
@@ -74,7 +74,8 @@ The extension **reads** these responses. It does **not** modify them, block them
 | `scripting` | Pass timers and notifications to the Claude Desktop app (it has no native extension alarms) |
 | Host: `claude.ai` | Read your usage and conversation structure |
 | Host: `api.github.com` | The optional update check described above |
-| Host: `objects.githubusercontent.com` | Reads the release's `latest.json` update manifest |
+| Hosts: `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | Reads the release's `latest.json` and downloads an update you approve |
+| Host: `raw.githubusercontent.com` | Requested, but not used by the extension at present |
 
 ---
 
