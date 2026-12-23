@@ -11,6 +11,8 @@ const {
   getSeverity,
   getUsageWarning,
   formatUsageWarnings,
+  usageTip,
+  peakTip,
 } = require('../content-components/usage_chip.js');
 
 // Minimal DOM shim supporting the exact markup and operations used by CounterView.strip().
@@ -186,7 +188,8 @@ test('widget markup sets data-meter and data-severity independently across all 3
       assert.equal(values[0].style.opacity, sc.retained ? '0.65' : '');
       assert.equal(fills[0].style.opacity, values[0].style.opacity);
       assert.equal(values[1].style.opacity, '');
-      if (sc.retained) assert.equal(values[0].title, sc.retained);
+      // The hover card carries the retained note; a native title would show twice.
+      assert.ok(!values[0].title);
       assert.equal(values[0].getAttribute('data-meter'), 'session');
       assert.equal(values[1].getAttribute('data-meter'), 'weekly');
       assert.equal(values[0].getAttribute('data-severity'), sc.expected[0], `${placement} session ${sc.session}`);
@@ -268,4 +271,25 @@ test('settings text is derived from SEVERITY_THRESHOLDS and matches reference/se
   const refSettings = fs.readFileSync(path.join(__dirname, '../reference/settings.html'), 'utf8');
   assert.ok(refSettings.includes(expectedText), `reference/settings.html missing "${expectedText}"`);
   assert.ok(!refSettings.includes('Warn at 80% and 95%'));
+});
+
+test('hover card shows used and total tokens, and says when no total is known', () => {
+  const meter = { percent: 16, time: '4h 48m', reset: '12:30 AM', retained: 'Last known · Fri 07:39 PM' };
+  const known = usageTip('session', meter, 250000);
+  assert.deepEqual(known.bar.ends, ['40,000 used', 'of about 250,000 tokens']);
+  assert.deepEqual(known.lines, ['Resets 12:30 AM, in 4h 48m', meter.retained]);
+  assert.match(known.note, /estimates/);
+  const unknown = usageTip('weekly', { ...meter, percent: 24 }, undefined);
+  assert.deepEqual(unknown.bar.ends, ['24% used', '76% left']);
+  assert.match(unknown.note, /does not report a token total/);
+  assert.equal(usageTip('session', { percent: null, time: '—', reset: '—' }, 250000).bar, undefined);
+});
+
+test('peak hover card counts down to 11:00 Pacific in winter and summer', () => {
+  Object.assign(globalThis, { PEAK_TIMEZONE: 'America/Los_Angeles', PEAK_START_HOUR_PT: 5, PEAK_END_HOUR_PT: 11 });
+  for (const eightAm of ['2026-12-23T16:00:00Z', '2026-07-22T15:00:00Z']) {
+    const tip = peakTip(new Date(eightAm));
+    assert.equal(tip.value, '3h 0m left');
+    assert.equal(tip.bar.percent, 50);
+  }
 });

@@ -129,6 +129,16 @@ b[data-severity]{color:var(--bar)}
 				.composer .strip>span:nth-child(6),.composer .strip>span:nth-child(11){display:none}
 			}
 			.live [role=status]:empty{display:none}
+			.tip{position:fixed;inset:auto;margin:0;width:max-content;max-width:270px;padding:12px;background:#24242A;color:#ECECEE;border:1px solid #3A3A42;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px;line-height:1.45;pointer-events:none}
+			.tip:popover-open{display:flex;flex-direction:column;gap:8px}
+			.tip.wide{width:270px}
+			.tip .top,.tip .ends{display:flex;justify-content:space-between;gap:12px;align-items:baseline;font-variant-numeric:tabular-nums}
+			.tip .top{font-size:13px;font-weight:600}
+			.tip .top b{font-weight:600;white-space:nowrap}
+			.tip .bar{background:#3A3A42}
+			.tip .ends{margin-top:-3px}
+			.tip .ends span+span,.tip small{color:#A3A3AD}
+			.tip small{font-size:11px}
 		`;
 		shadow.append(link, style);
 		return shadow;
@@ -182,8 +192,6 @@ b[data-severity]{color:var(--bar)}
 				for (const el of group) el.hidden = !meter.visible;
 				reset.hidden = !meter.visible;
 				for (const el of [value, fill].filter(Boolean)) el.style.opacity = meter.retained ? '0.65' : '';
-				if (meter.retained) value.title = meter.retained;
-				else value.removeAttribute('title');
 				value.textContent = meter.percent == null ? '—' : Math.round(meter.percent) + '%';
 				value.setAttribute('aria-label', (i ? 'Weekly ' : 'Session ') + value.textContent);
 				value.setAttribute('data-meter', meterKey);
@@ -205,11 +213,67 @@ b[data-severity]{color:var(--bar)}
 			if (!expanded && resets.parentElement) detail.append(resets, peakNote, footer);
 			if (panel !== node) panel.hidden = !expanded;
 		}
-		return { node, panel, update };
+		return { node, panel, update, badge, groups: fields.map(field => field.group) };
 	}
 
 	return { root, strip, settings: () => fragment(settings).firstElementChild };
 })();
+
+// Hover card content. `bar` draws a full-width track with a label under each end.
+// Claude reports percentages only, so token counts come from CONFIG.ESTIMATED_CAPS and say so.
+function usageTip(key, meter, cap) {
+	const title = key === 'weekly' ? 'Weekly limit, 7 days' : 'Session limit, 5 hours';
+	const lines = [];
+	if (meter.time !== '—') lines.push(`Resets ${meter.reset}, in ${meter.time}`);
+	else if (meter.reset !== '—') lines.push(meter.reset);
+	if (meter.retained) lines.push(meter.retained);
+	if (meter.percent == null) return { title, lines: ['No reading yet.', ...lines], note: null };
+
+	const percent = Math.round(meter.percent);
+	const count = n => Math.round(n).toLocaleString('en-US');
+	return {
+		title,
+		value: percent + '%',
+		bar: {
+			meter: key, severity: getSeverity(meter.percent), percent: meter.percent,
+			ends: cap > 0 ? [`${count(cap * meter.percent / 100)} used`, `of about ${count(cap)} tokens`]
+				: [`${percent}% used`, `${Math.max(0, 100 - percent)}% left`]
+		},
+		lines,
+		note: cap > 0 ? 'Token numbers are estimates. Claude only reports the percentage.'
+			: 'Claude does not report a token total for this limit.'
+	};
+}
+
+// Today's peak window in the user's own time zone.
+function peakWindow(now = new Date()) {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone: PEAK_TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+	}).formatToParts(now);
+	const get = type => Number(parts.find(part => part.type === type).value);
+	const midnight = Math.floor(now.getTime() / 60000) - get('hour') * 60 - get('minute');
+	const at = hour => new Date((midnight + hour * 60) * 60000);
+	return { start: at(PEAK_START_HOUR_PT), end: at(PEAK_END_HOUR_PT) };
+}
+
+function peakTip(now = new Date()) {
+	const clock = date => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+	const { start, end } = peakWindow(now);
+	const left = Math.max(0, Math.ceil((end - now) / 60000));
+	return {
+		title: 'Peak hours',
+		value: `${Math.floor(left / 60)}h ${left % 60}m left`,
+		bar: { meter: 'session', severity: 'normal', percent: 100 * (now - start) / (end - start), ends: [clock(start), clock(end)] },
+		lines: ['Claude is busy, so your 5-hour session limit runs out faster. Your weekly limit is not affected.'],
+		note: `Weekdays only, shown in your time. Save long tasks for after ${clock(end)}.`
+	};
+}
+
+const BUTTON_TIPS = {
+	Refresh: { title: 'Refresh', lines: ['Get the newest usage numbers from Claude.'] },
+	Settings: { title: 'Settings', lines: ['Move the counter, choose what it shows, and set alerts.'] }
+};
+const TIP_DELAY_MS = 250;
 
 const HEADER_BAR_FULL_WIDTH = 50;
 const HEADER_BAR_MIN_WIDTH = 24;
@@ -455,6 +519,7 @@ class UsageChip {
 		this.status.className = 'sec';
 		this.status.setAttribute('role', 'status');
 		root.append(this.content);
+		this.setupTips(root);
 		this.content.addEventListener('click', e => {
 			const button = e.target.closest('button');
 			if (button) {
@@ -477,6 +542,118 @@ class UsageChip {
 		});
 	}
 
+	setupTips(root) {
+		this.tip = document.createElement('div');
+		this.tip.className = 'w tip';
+		this.tip.setAttribute('role', 'tooltip');
+		// The top layer keeps the sidebar's overflow and transforms from clipping it.
+		this.tip.setAttribute('popover', 'manual');
+		root.append(this.tip);
+		this.content.addEventListener('pointermove', e => {
+			if (e.pointerType !== 'touch') this.aimTip(this.tipTargetAt(e));
+		});
+		this.content.addEventListener('pointerleave', () => this.aimTip(null));
+		this.content.addEventListener('pointerdown', () => {
+			this.aimTip(null);
+			this.tipMuted = true;
+		});
+		this.content.addEventListener('focusin', e => {
+			if (e.target.matches('button:focus-visible')) this.aimTip({ kind: e.target.getAttribute('aria-label'), el: e.target });
+		});
+		this.content.addEventListener('focusout', () => this.aimTip(null));
+		this.content.addEventListener('keydown', e => { if (e.key === 'Escape') this.aimTip(null); });
+	}
+
+	// The bars are only 6px tall, so match the whole label + bar + number area.
+	tipTargetAt(e) {
+		const button = e.target.closest('button');
+		if (button) return { kind: button.getAttribute('aria-label'), el: button };
+		if (this.view.badge.contains(e.target)) return { kind: 'peak', el: this.view.badge };
+		for (const [i, group] of this.view.groups.entries()) {
+			const rects = group.filter(el => !el.hidden).map(el => el.getBoundingClientRect()).filter(r => r.width);
+			if (!rects.length) continue;
+			const pad = 5;
+			if (e.clientX >= Math.min(...rects.map(r => r.left)) - pad && e.clientX <= Math.max(...rects.map(r => r.right)) + pad &&
+				e.clientY >= Math.min(...rects.map(r => r.top)) - pad && e.clientY <= Math.max(...rects.map(r => r.bottom)) + pad) {
+				return { kind: FREE_PLAN_WINDOWS[i], el: group.find(el => el.classList.contains('bar')) || group[0] };
+			}
+		}
+		return null;
+	}
+
+	aimTip(target) {
+		if (target?.kind === this.tipTarget?.kind && target?.el === this.tipTarget?.el) return;
+		const wasOpen = this.tip.matches(':popover-open');
+		this.tipTarget = target;
+		this.tipMuted = false;
+		clearTimeout(this.tipTimer);
+		if (!target) {
+			if (wasOpen) this.tip.hidePopover();
+		} else if (wasOpen) {
+			this.showTip();
+		} else {
+			this.tipTimer = setTimeout(() => { if (!this.tipMuted) this.showTip(); }, TIP_DELAY_MS);
+		}
+	}
+
+	tipContent(kind) {
+		if (kind === 'peak') return peakTip();
+		if (BUTTON_TIPS[kind]) return BUTTON_TIPS[kind];
+		const i = FREE_PLAN_WINDOWS.indexOf(kind);
+		if (i < 0) {
+			return this.ui.state.collapsed ? { title: 'Show details', lines: ['See reset times and your plan.'] }
+				: { title: 'Hide details', lines: ['Show only the bars.'] };
+		}
+		const meter = this.meters?.[i];
+		if (!meter) return null;
+		let cap = CONFIG?.ESTIMATED_CAPS?.[this.ui.state.usageData?.subscriptionTier]?.[kind];
+		if (cap && kind === 'session' && isPeakHours()) cap /= CONFIG.PEAK_SESSION_MULTIPLIER;
+		return usageTip(kind, meter, cap);
+	}
+
+	showTip() {
+		const { kind, el } = this.tipTarget || {};
+		const content = el?.isConnected && !el.hidden ? this.tipContent(kind) : null;
+		if (!content) {
+			this.aimTip(null);
+			return;
+		}
+		const part = (tag, className, ...children) => {
+			const node = document.createElement(tag);
+			node.className = className;
+			node.append(...children);
+			return node;
+		};
+		const { title, value, bar, lines, note } = content;
+		const top = part('div', 'top', part('span', '', title));
+		if (value) top.append(part('b', '', value));
+		const nodes = [top];
+		if (bar) {
+			const fill = part('i', '');
+			fill.style.width = Math.min(100, Math.max(0, bar.percent)) + '%';
+			for (const node of [fill, top.lastElementChild]) {
+				node.setAttribute('data-meter', bar.meter);
+				node.setAttribute('data-severity', bar.severity);
+			}
+			nodes.push(part('div', 'bar', fill), part('div', 'ends', ...bar.ends.map(end => part('span', '', end))));
+		}
+		nodes.push(...lines.map(line => part('div', '', line)));
+		if (note) nodes.push(part('small', '', note));
+		this.tip.classList.toggle('wide', !!bar);
+		this.tip.replaceChildren(...nodes);
+		if (!this.tip.matches(':popover-open')) this.tip.showPopover();
+		// Sit outside the counter so the numbers stay readable; above it when it is by the message box.
+		const box = this.view.node.getBoundingClientRect();
+		const at = el.getBoundingClientRect();
+		const { offsetWidth: width, offsetHeight: height } = this.tip;
+		const gap = 8;
+		const above = box.top - height - gap;
+		const below = box.bottom + gap;
+		const preferAbove = this.layout === 'composer' ? above >= gap : below + height > innerHeight - gap && above >= gap;
+		this.tip.style.top = (preferAbove ? above : below) + 'px';
+		this.tip.style.left = Math.max(gap, Math.min(at.left + at.width / 2 - width / 2, innerWidth - width - gap)) + 'px';
+	}
+
 	async refresh(button) {
 		button.disabled = true;
 		this.status.textContent = this.warning || '';
@@ -492,6 +669,7 @@ class UsageChip {
 
 	setLayout(layout) {
 		if (layout === this.layout) return;
+		this.aimTip(null);
 		this.layout = layout;
 		this.view = CounterView.strip(layout, true);
 		const { node, panel } = this.view;
@@ -536,6 +714,8 @@ class UsageChip {
 		const key = JSON.stringify(model);
 		if (this.lastView !== this.view || this.lastKey !== key) {
 			this.view.update(model);
+			this.meters = meters;
+			if (this.tip.matches(':popover-open')) this.showTip();
 			this.lastKey = key;
 			this.lastView = this.view;
 		}
@@ -782,6 +962,9 @@ if (typeof module !== 'undefined' && module.exports) {
 		getUsageWarning,
 		formatUsageWarnings,
 		CounterView,
+		usageTip,
+		peakWindow,
+		peakTip,
 		resolveHeaderSlot,
 		collectHeaderObstacles,
 		HEADER_BAR_FULL_WIDTH,

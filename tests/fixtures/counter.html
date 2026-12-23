@@ -18,7 +18,7 @@ footer>button{float:right;margin-bottom:8px}output{display:block;margin-top:18px
 const output = document.querySelector('output');
 window.onerror = message => output.textContent = message;
 window.onunhandledrejection = e => output.textContent = String(e.reason);
-const CONFIG = {MODELS:[]}, SIDEBAR_DISPLAY_KEY = 'sidebarDisplay', SELECTORS = {MODEL_SELECTOR:'[data-testid="model-selector-dropdown"]'};
+const CONFIG = {MODELS:[],ESTIMATED_CAPS:{claude_free:{session:375000}},PEAK_SESSION_MULTIPLIER:1.5}, SIDEBAR_DISPLAY_KEY = 'sidebarDisplay', SELECTORS = {MODEL_SELECTOR:'[data-testid="model-selector-dropdown"]',CHAT_MENU:'[data-testid="chat-title-split"]'};
 const prefs = {}, listeners = [];
 const browser = {
  runtime:{getURL: name=>'../../'+name, getManifest:()=>({version:'2.0.1'}),onMessage:{addListener(){}}},
