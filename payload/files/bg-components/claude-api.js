@@ -109,6 +109,8 @@ function usableWindow(limit, now) {
 // An empty success must never replace a good reading or advance its timestamp.
 async function applySseUsageFallback(data) {
 	const now = Date.now();
+	// One reading has one time, also when it is saved and shown again later.
+	const freshAt = data.readingAt || now;
 	const fresh = usageWindows.filter(key => usableWindow(data.limits[key], now));
 	const cached = data.orgId ? await lastGoodUsage.get(data.orgId).catch(() => null) : null;
 	const compatible = cached && (cached.subscriptionTier === data.subscriptionTier ||
@@ -120,7 +122,7 @@ async function applySseUsageFallback(data) {
 	for (const key of usageWindows) {
 		const old = compatible && cached.limits?.[key];
 		if (fresh.includes(key)) {
-			saved[key] = { ...data.limits[key], readingAt: now };
+			saved[key] = { ...data.limits[key], readingAt: freshAt };
 			continue;
 		}
 		const candidates = [];
@@ -147,7 +149,7 @@ async function applySseUsageFallback(data) {
 	if (data.orgId && fresh.length) {
 		await lastGoodUsage.set(data.orgId, {
 			subscriptionTier: compatible && data.subscriptionTier === 'unknown' ? cached.subscriptionTier : data.subscriptionTier,
-			limits: saved, readingAt: now
+			limits: saved, readingAt: freshAt
 		}, SSE_USAGE_TTL).catch(() => {});
 	}
 	if (!data.loadError) {
