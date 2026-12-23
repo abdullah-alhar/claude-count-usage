@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # Docs-only pushes to main cannot change a release. GitHub ignores this filter for tags.
+    paths-ignore: ['**/*.md']
 
 permissions:
   contents: read
