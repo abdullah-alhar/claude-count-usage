@@ -788,27 +788,37 @@ func (a *App) cmdDelete() error {
 	for _, target := range paths {
 		a.println(target)
 	}
+	if appPath != "" {
+		a.println("Claude Desktop stays installed: the patched app is replaced by a verified official build. Chats, settings and login data are kept.")
+	}
 	if !a.askYes("Remove these folders?") {
 		return nil
 	}
 	if appPath != "" {
-		a.closeRunningClaude()
-	}
-	a.unregisterHealScheduler()
-	for _, target := range paths {
-		if err := os.RemoveAll(target); err != nil {
+		// Download and verify first. If that fails, nothing has been changed.
+		if err := a.restoreOfficialClaude(appPath, func() {
+			a.closeRunningClaude()
+			a.unregisterHealScheduler()
+		}); err != nil {
 			return err
 		}
-	}
-	if appPath != "" && a.askYes("Install official Claude Desktop?") {
-		if err := a.restoreOfficialClaude(appPath); err != nil {
-			return err
+		// macOS swaps the app in place; on Windows the official package lives elsewhere.
+		if install.Platform == "win32" {
+			if err := os.RemoveAll(appPath); err != nil {
+				return err
+			}
 		}
+	} else {
+		a.unregisterHealScheduler()
 	}
-	return nil
+	// Last, because the verified download is cached inside it.
+	return os.RemoveAll(root)
 }
 
-func (a *App) restoreOfficialClaude(appPath string) error {
+// An existing official package is left alone; Add-AppxPackage refuses to install over a newer one.
+const winRestoreClaude = "$ErrorActionPreference='Stop'; if (-not (Get-AppxPackage | Where-Object { $_.Publisher -match 'Anthropic' })) { Add-AppxPackage -Path $env:CCU_MSIX }"
+
+func (a *App) restoreOfficialClaude(appPath string, beforeSwap func()) error {
 	dl, err := a.downloadClaude("", "")
 	if err != nil {
 		return err
@@ -818,10 +828,11 @@ func (a *App) restoreOfficialClaude(appPath string) error {
 		plat = a.Platform
 	}
 	if plat == "win32" {
+		beforeSwap()
 		env := replaceEnv(a.environ(), "CCU_MSIX", dl.FilePath)
 		args := []string{
 			"-NoProfile", "-Command",
-			"$ErrorActionPreference='Stop'; Add-AppxPackage -Path $env:CCU_MSIX",
+			winRestoreClaude,
 		}
 		var res platform.RunResult
 		if streamer, ok := a.runner().(platform.StreamRunner); ok {
@@ -852,10 +863,20 @@ func (a *App) restoreOfficialClaude(appPath string) error {
 		_ = os.Remove(dl.FilePath)
 		return errors.New("Official Claude Desktop signature or version verification failed")
 	}
+	beforeSwap()
+	previous := filepath.Join(stage, "previous.app")
 	if pathExists(appPath) {
-		return errors.New("Claude Desktop already exists at the destination")
+		if err := os.Rename(appPath, previous); err != nil {
+			return err
+		}
 	}
-	return os.Rename(candidate, appPath)
+	if err := os.Rename(candidate, appPath); err != nil {
+		if pathExists(previous) {
+			_ = os.Rename(previous, appPath)
+		}
+		return err
+	}
+	return nil
 }
 
 func (a *App) launchClaude() error {

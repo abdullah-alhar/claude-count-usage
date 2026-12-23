@@ -323,26 +323,21 @@ func TestDeleteAndRestore(t *testing.T) {
 			t.Fatalf("cancel must not close Claude")
 		}
 
-		answers := 0
-		f.app.AskFn = func(prompt string) bool {
-			answers++
-			return answers == 1
+		// A failed download must leave the app and tracker data untouched.
+		f.app.AskFn = func(string) bool { return true }
+		f.app.DownloadClaudeFn = func(string, string) (*platform.DownloadClaudeResult, error) {
+			return nil, errors.New("offline")
 		}
-		f.out.Reset()
-		if code := f.app.Run([]string{"delete"}); code != 0 {
-			t.Fatalf("expected delete exit 0, got %d err=%s", code, f.errOut.String())
+		if code := f.app.Run([]string{"delete"}); code != 1 {
+			t.Fatalf("expected offline delete exit 1, got %d", code)
 		}
-		if answers != 2 {
-			t.Fatalf("expected two questions, got %d", answers)
+		for _, kept := range []string{asarPath, filepath.Join(root, "state.json")} {
+			if _, err := os.Stat(kept); err != nil {
+				t.Fatalf("failed download must keep %s: %v", kept, err)
+			}
 		}
-		if _, err := os.Stat(appPath); !os.IsNotExist(err) {
-			t.Fatalf("expected app removed, stat err=%v", err)
-		}
-		if _, err := os.Stat(root); !os.IsNotExist(err) {
-			t.Fatalf("expected root removed, stat err=%v", err)
-		}
-		if closeCalls != 1 {
-			t.Fatalf("expected close called once, got %d", closeCalls)
+		if closeCalls != 0 {
+			t.Fatalf("failed download must not close Claude")
 		}
 
 		g := newFixture(t, "win32", "")
@@ -377,7 +372,7 @@ func TestDeleteAndRestore(t *testing.T) {
 			_, _ = io.WriteString(stderr, "warn\n")
 			return platform.RunResult{Status: 0}
 		}
-		if err := f.app.restoreOfficialClaude(filepath.Join(f.home, "Claude.exe")); err != nil {
+		if err := f.app.restoreOfficialClaude(filepath.Join(f.home, "Claude.exe"), func() {}); err != nil {
 			t.Fatalf("restore failed: %v", err)
 		}
 		if len(streamer.streamCalls) != 1 {
@@ -385,7 +380,7 @@ func TestDeleteAndRestore(t *testing.T) {
 		}
 		call := streamer.streamCalls[0]
 		if call.command != "powershell.exe" || len(call.args) != 3 || call.args[0] != "-NoProfile" || call.args[1] != "-Command" ||
-			call.args[2] != "$ErrorActionPreference='Stop'; Add-AppxPackage -Path $env:CCU_MSIX" {
+			call.args[2] != winRestoreClaude {
 			t.Fatalf("unexpected powershell call %+v", call)
 		}
 		msixEntries := 0
@@ -407,7 +402,7 @@ func TestDeleteAndRestore(t *testing.T) {
 		streamer.streamFn = func(string, []string, []string, io.Writer, io.Writer) platform.RunResult {
 			return platform.RunResult{Status: 4}
 		}
-		err := f.app.restoreOfficialClaude(filepath.Join(f.home, "Claude.exe"))
+		err := f.app.restoreOfficialClaude(filepath.Join(f.home, "Claude.exe"), func() {})
 		if err == nil || !strings.Contains(err.Error(), "Command failed: powershell.exe -NoProfile -Command") {
 			t.Fatalf("expected powershell command failure, got %v", err)
 		}
@@ -415,7 +410,7 @@ func TestDeleteAndRestore(t *testing.T) {
 		nonStream := newFixture(t, "win32", "")
 		nonStream.app.Environ = func() []string { return []string{"CCU_MSIX=old"} }
 		nonStream.app.DownloadClaudeFn = f.app.DownloadClaudeFn
-		if err := nonStream.app.restoreOfficialClaude(filepath.Join(nonStream.home, "Claude.exe")); err != nil {
+		if err := nonStream.app.restoreOfficialClaude(filepath.Join(nonStream.home, "Claude.exe"), func() {}); err != nil {
 			t.Fatalf("fallback restore failed: %v", err)
 		}
 		if len(nonStream.runner.calls) != 1 || !strings.HasPrefix(nonStream.runner.calls[0], "powershell.exe -NoProfile -Command") {
@@ -457,7 +452,7 @@ func TestDeleteAndRestore(t *testing.T) {
 		f.app.DownloadClaudeFn = func(string, string) (*platform.DownloadClaudeResult, error) {
 			return &platform.DownloadClaudeResult{FilePath: dlFile, Version: "2.0.1", Platform: "darwin"}, nil
 		}
-		if err := f.app.restoreOfficialClaude(appPath); err != nil {
+		if err := f.app.restoreOfficialClaude(appPath, func() {}); err != nil {
 			t.Fatalf("mac restore failed: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(appPath, "Contents", "Info.plist")); err != nil {
@@ -505,7 +500,7 @@ func TestDeleteAndRestore(t *testing.T) {
 		g.app.DownloadClaudeFn = func(string, string) (*platform.DownloadClaudeResult, error) {
 			return &platform.DownloadClaudeResult{FilePath: gDl, Version: "2.0.1", Platform: "darwin"}, nil
 		}
-		err = g.app.restoreOfficialClaude(gApp)
+		err = g.app.restoreOfficialClaude(gApp, func() {})
 		if err == nil || !strings.Contains(err.Error(), "Official Claude Desktop signature or version verification failed") {
 			t.Fatalf("expected verification failure, got %v", err)
 		}
@@ -546,12 +541,22 @@ func TestDeleteAndRestore(t *testing.T) {
 		h.app.DownloadClaudeFn = func(string, string) (*platform.DownloadClaudeResult, error) {
 			return &platform.DownloadClaudeResult{FilePath: hDl, Version: "2.0.1", Platform: "darwin"}, nil
 		}
-		err = h.app.restoreOfficialClaude(existingApp)
-		if err == nil || !strings.Contains(err.Error(), "Claude Desktop already exists at the destination") {
-			t.Fatalf("expected already exists error, got %v", err)
+		// The patched app is still in place when the swap starts, then gets replaced.
+		swapped := false
+		if err := h.app.restoreOfficialClaude(existingApp, func() {
+			_, statErr := os.Stat(filepath.Join(existingApp, "marker"))
+			swapped = statErr == nil
+		}); err != nil {
+			t.Fatalf("restore over existing app failed: %v", err)
 		}
-		if _, statErr := os.Stat(filepath.Join(existingApp, "marker")); statErr != nil {
-			t.Fatalf("existing app must remain untouched: %v", statErr)
+		if !swapped {
+			t.Fatalf("expected the old app to exist until the swap")
+		}
+		if _, statErr := os.Stat(filepath.Join(existingApp, "Contents", "Info.plist")); statErr != nil {
+			t.Fatalf("official app missing: %v", statErr)
+		}
+		if _, statErr := os.Stat(filepath.Join(existingApp, "marker")); !os.IsNotExist(statErr) {
+			t.Fatalf("patched app must be gone, stat err=%v", statErr)
 		}
 	})
 }

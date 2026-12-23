@@ -768,10 +768,14 @@ function waitForClaudeToExit(timeoutMs) {
 // Closing must be reliable before the signed bundle is renamed/replaced. Claude ignores SIGTERM
 // often enough that the old single pkill left it running and the installer failed with "Please
 // quit Claude Desktop". Ask nicely, wait, then force-kill it and any Electron helpers.
+// Claude Code is also claude.exe on Windows, so never kill by image name. Only the desktop app
+// has resources\app.asar beside its executable.
+const WIN_CLOSE_CLAUDE = "Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-Path -LiteralPath (Join-Path (Split-Path $_.Path) 'resources\\app.asar')) } | Stop-Process -Force";
+
 function closeRunningClaude() {
   if (os.platform() === 'win32') {
     try {
-      execFileSync('taskkill', ['/f', '/im', 'Claude.exe'], { stdio: 'ignore', windowsHide: true });
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WIN_CLOSE_CLAUDE], { stdio: 'ignore', windowsHide: true });
     } catch {}
     sleepSync(800);
     return;
@@ -2815,11 +2819,14 @@ async function askYes(prompt) {
   } finally { rl.close(); }
 }
 
-async function restoreOfficialClaude(appPath) {
+// An existing official package is left alone; Add-AppxPackage refuses to install over a newer one.
+const WIN_RESTORE_CLAUDE = "$ErrorActionPreference='Stop'; if (-not (Get-AppxPackage | Where-Object { $_.Publisher -match 'Anthropic' })) { Add-AppxPackage -Path $env:CCU_MSIX }";
+
+async function restoreOfficialClaude(appPath, beforeSwap = () => {}) {
   const { filePath, version, platform } = await downloadClaude();
   if (platform === 'win32') {
-    execFileSync('powershell.exe', ['-NoProfile', '-Command',
-      "$ErrorActionPreference='Stop'; Add-AppxPackage -Path $env:CCU_MSIX"],
+    beforeSwap();
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', WIN_RESTORE_CLAUDE],
       { env: { ...process.env, CCU_MSIX: filePath }, stdio: 'inherit' });
     return;
   }
@@ -2832,12 +2839,18 @@ async function restoreOfficialClaude(appPath) {
       fs.rmSync(filePath, { force: true });
       throw new Error('Official Claude Desktop signature or version verification failed');
     }
-    if (fs.existsSync(appPath)) throw new Error('Claude Desktop already exists at the destination');
-    fs.renameSync(candidate, appPath);
+    beforeSwap();
+    const previous = path.join(stage, 'previous.app');
+    if (fs.existsSync(appPath)) fs.renameSync(appPath, previous);
+    try { fs.renameSync(candidate, appPath); }
+    catch (error) {
+      if (fs.existsSync(previous)) fs.renameSync(previous, appPath);
+      throw error;
+    }
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 
-async function cmdDelete({ locate = locateClaude, patched = isAsarPatched, ask = askYes, remove = fs.rmSync } = {}) {
+async function cmdDelete({ locate = locateClaude, patched = isAsarPatched, ask = askYes, remove = fs.rmSync, restore = restoreOfficialClaude } = {}) {
   const install = locate();
   if (install?.protected) throw new Error('Managed Claude Desktop installation. Use Windows Settings to manage the app.');
   const root = updater.ccuRoot();
@@ -2852,11 +2865,19 @@ async function cmdDelete({ locate = locateClaude, patched = isAsarPatched, ask =
   const paths = [appPath, root].filter(Boolean);
   console.log('The following folders and their contents will be removed:');
   for (const target of paths) console.log(target);
+  if (appPath) console.log('Claude Desktop stays installed: the patched app is replaced by a verified official build. Chats, settings and login data are kept.');
   if (!await ask('Remove these folders?')) return;
-  if (appPath) closeRunningClaude();
-  try { unregisterHealScheduler(); } catch {}
-  for (const target of paths) remove(target, { recursive: true, force: true });
-  if (appPath && await ask('Install official Claude Desktop?')) await restoreOfficialClaude(appPath);
+  const stopHeal = () => { try { unregisterHealScheduler(); } catch {} };
+  if (appPath) {
+    // Download and verify first. If that fails, nothing has been changed.
+    await restore(appPath, () => { closeRunningClaude(); stopHeal(); });
+    // macOS swaps the app in place; on Windows the official package lives elsewhere.
+    if (install.platform === 'win32') remove(appPath, { recursive: true, force: true });
+  } else {
+    stopHeal();
+  }
+  // Last, because the verified download is cached inside it.
+  remove(root, { recursive: true, force: true });
 }
 
 // ─── Offline update (used by tests and by hand) ─────────────

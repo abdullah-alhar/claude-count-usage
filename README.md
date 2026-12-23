@@ -50,7 +50,7 @@ The installer fetches the extension from GitHub and restarts Claude Desktop afte
 
 For an existing Claude Desktop installation, the release ZIP also includes a graphical **Install.app**.
 
-Run **uninstall.command** to remove the tracker on macOS. The uninstaller lists the patched app and ClaudeCountUsage folder and asks you to type `yes`. Chats, settings, and login data are preserved. A second prompt offers to install a verified official Claude Desktop build.
+Run **uninstall.command** to remove the tracker on macOS. The uninstaller lists the patched app and ClaudeCountUsage folder and asks you to type `yes`. It then downloads and verifies the official Claude Desktop build and puts it in place of the patched app. Chats, settings, and login data are preserved. It needs an internet connection; if the download fails, nothing changes.
 
 ### Claude Desktop (Windows)
 
@@ -64,7 +64,7 @@ The installer fetches the extension from GitHub and restarts Claude Desktop afte
 
 For an existing Claude Desktop installation, extract the release ZIP and open its graphical **Install.exe**.
 
-Run **uninstall.bat** on Windows. It shows the folders to remove, requires `yes`, preserves Claude user data, and offers a verified official reinstall after removing the patched app.
+Run **uninstall.bat** on Windows. It shows the folders to remove, requires `yes`, and preserves Claude user data. It installs the verified official Claude Desktop before removing the patched copy. It needs an internet connection; if the download fails, nothing changes.
 
 
 ### Updating
