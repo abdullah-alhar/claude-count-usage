@@ -169,10 +169,10 @@ assert(pageDiagnostics.browserCompletions.join('; ') === 'fetch 200; xmlhttprequ
 	context.document = { addEventListener() {} };
 	context.localize = key => key;
 	const buttons = new Map();
-	context.stubElement = () => ({ appendChild() {}, style: {} });
+	context.stubElement = () => ({ appendChild() {}, setAttribute() {}, addEventListener() {}, style: {} });
 	context.stubButton = (name, _, handler) => { buttons.set(name, handler); return context.stubElement(); };
 	vm.runInContext(fs.readFileSync(path.join(rootDir, 'content-components', 'settings_card.js'), 'utf8') +
-		'\nObject.assign(settingsCard, {createButton: stubButton, el: stubElement, createRow: stubElement}); settingsCard.createDebugRows()', context);
+		'\nObject.assign(settingsCard, {createButton: stubButton, el: stubElement, createRow: stubElement}); settingsCard.elements = settingsCard.createDebugRows().elements', context);
 	await buttons.get('Copy network diagnostics')();
 	assert(copied.includes('Watcher timing: after | watcher=110 firstAPI=100') &&
 		copied.includes('main completed POST /api/[redacted] | context=iframe') &&

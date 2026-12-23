@@ -165,45 +165,6 @@ export class UsageData {
 		return limits;
 	}
 
-	// Convert % to estimated tokens remaining for a limit
-	getEstimatedTokensRemaining(limitKey) {
-		const limit = this.limits[limitKey];
-		if (!limit) return null;
-
-		let cap = CONFIG.ESTIMATED_CAPS?.[this.subscriptionTier]?.[limitKey];
-		if (!cap) return null;
-
-		// During peak hours, session cap is effectively lower
-		if (limitKey === 'session' && isPeakHours()) {
-			cap = cap / CONFIG.PEAK_SESSION_MULTIPLIER;
-		}
-
-		return ((100 - limit.percentage) / 100) * cap;
-	}
-
-	// Find which limit will run out first given a message cost
-	getLimitingFactor(messageCost) {
-		if (!messageCost || messageCost <= 0) return null;
-
-		let minMessages = Infinity;
-		let limitingKey = null;
-
-		for (const [key, limit] of Object.entries(this.limits)) {
-			if (!limit) continue;
-
-			const tokensRemaining = this.getEstimatedTokensRemaining(key);
-			if (tokensRemaining === null) continue;
-
-			const messagesLeft = tokensRemaining / messageCost;
-			if (messagesLeft < minMessages) {
-				minMessages = messagesLeft;
-				limitingKey = key;
-			}
-		}
-
-		return limitingKey ? { key: limitingKey, messagesLeft: minMessages } : null;
-	}
-
 	// Get all active limits for sidebar display
 	getActiveLimits() {
 		return Object.entries(this.limits)

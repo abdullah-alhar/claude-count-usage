@@ -3,7 +3,11 @@
 ## 2.0.2 (not released yet)
 
 - The counter, hover cards and settings now match Claude's own look, in light and dark mode.
-- Point at a bar, the Peak badge or a button to see what it means, including estimated tokens and reset times. The expand arrow is gone.
+- Point at a bar, the Peak badge or a button to see what it means, including your plan, what is left and reset times. The expand arrow is gone.
+- Pro and Max accounts are no longer treated as Free for up to a day after an upgrade. Refresh also rechecks the plan.
+- Estimated token totals for limits are gone. They were guesses; Claude reports only percentages.
+- Claude Desktop installs new versions by itself when you quit Claude. You can turn this off in Settings.
+- Settings has a cleaner layout, one "Copy report" button for bug reports, and debug tools under Advanced.
 - Settings no longer jumps or flashes.
 - The header placement is used whenever there is room.
 - A short message replaces empty bars when there is no reading yet.

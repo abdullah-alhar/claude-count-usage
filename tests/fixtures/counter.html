@@ -21,15 +21,16 @@ footer>button{float:right;margin-bottom:8px}output{display:block;margin-top:18px
 <main><header><button data-testid="chat-title-split">Conversation</button><div><button aria-label="Share">Share</button> <button aria-label="Toggle panel">Toggle panel</button></div></header>
 <article>Conversation content<output>Ready</output></article>
 <footer><form><div class="typing"><button type="button">+</button><textarea placeholder="Write a message…" aria-label="Write your prompt to Claude"></textarea><button type="button">Voice</button></div></form><button type="button" data-testid="model-selector-dropdown">Model picker</button></footer></main>
+<script src="../../content-components/localization.js"></script>
 <script>
 document.documentElement.classList.toggle('light',location.search==='?light');
 const output = document.querySelector('output');
 window.onerror = message => output.textContent = message;
 window.onunhandledrejection = e => output.textContent = String(e.reason);
-const CONFIG = {MODELS:[],ESTIMATED_CAPS:{claude_free:{session:375000}},PEAK_SESSION_MULTIPLIER:1.5}, SIDEBAR_DISPLAY_KEY = 'sidebarDisplay', SELECTORS = {MODEL_SELECTOR:'[data-testid="model-selector-dropdown"]',CHAT_MENU:'[data-testid="chat-title-split"]'};
+const CONFIG = {MODELS:[]}, SIDEBAR_DISPLAY_KEY = 'sidebarDisplay', SELECTORS = {MODEL_SELECTOR:'[data-testid="model-selector-dropdown"]',CHAT_MENU:'[data-testid="chat-title-split"]'};
 const prefs = {}, listeners = [];
 const browser = {
- runtime:{getURL: name=>'../../'+name, getManifest:()=>({version:'2.0.1'}),onMessage:{addListener(){}}},
+ runtime:{getURL: name=>'../../'+name, getManifest:()=>({version:'2.0.2'}),onMessage:{addListener(){}}},
  storage:{local:{get:async()=>prefs,set:async obj=>{
    Object.assign(prefs,obj);
    for (const f of listeners) f(Object.fromEntries(Object.entries(obj).map(([k,newValue])=>[k,{newValue}])),'local');
@@ -37,15 +38,17 @@ const browser = {
 };
 const getSidebarDisplayPrefs = async()=>prefs.sidebarDisplay||{};
 const setSidebarDisplayPrefs = sidebarDisplay=>browser.storage.local.set({sidebarDisplay});
-const Log=async()=>{},onSsePartialUsage=()=>{},localize=key=>key==='settings.update_up_to_date'?'up to date':key;
+const Log=async()=>{},onSsePartialUsage=()=>{};
 const LayoutManager={getAnchor:()=>({sidebar:document.querySelector('aside'),label:'Plugins',insertAfter:document.querySelector('#anchor')})};
 function mountToAnchor(host,anchor){if(anchor.insertAfter.nextElementSibling!==host)anchor.insertAfter.after(host);return true}
 const BLUE_HIGHLIGHT='blue',SUCCESS_GREEN='green',RED_WARNING='red';
-let refreshes=0;
+let refreshes=0, copied='';
+Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text}}});
+const networkDiagnosticsText=()=>'network',collectLayoutDiagnostics=()=>({layout:1}),pageDiagnostics={injections:{},watcherCompletions:[],browserCompletions:[]},isElectron=true;
 async function sendBackgroundMessage({type}) {
  if(type==='refreshUsageData'){output.textContent='Refresh requests: '+ ++refreshes;return {success:true}}
  if(type==='getResetNotifEnabled')return true;
- if(type==='getUpdateStatus')return {currentVersion:'2.0.1',status:{latestVersion:'2.0.1'}};
+ if(type==='getUpdateStatus')return {currentVersion:'2.0.2',autoCheck:true,autoInstall:true,status:{latestVersion:'2.0.2'}};
 }
 </script>
 <script src="../../content-components/ui_dataclasses.js"></script>
@@ -54,6 +57,6 @@ async function sendBackgroundMessage({type}) {
 <script src="../../content-components/settings_card.js"></script>
 <script>
 isPeakHours=()=>true;
-usageUI.handleUsageUpdate({subscriptionTier:'claude_free',readingAt:Date.now(),limits:{
+usageUI.handleUsageUpdate({subscriptionTier:'claude_pro',readingAt:Date.now(),limits:{
  session:{percentage:16,resetsAt:Date.now()+288*60000},weekly:{percentage:24,resetsAt:Date.now()+828*60000}}});
 </script></body></html>

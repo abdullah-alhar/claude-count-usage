@@ -39,6 +39,9 @@ export async function invalidateProfileTokens(orgId) {
 	await Log("Invalidated profile tokens cache for:", orgId);
 }
 const subscriptionTiersCache = new StoredMap("subscriptionTiers");
+// A saved Free answer goes wrong the moment someone upgrades, so it is rechecked much sooner
+// than a paid one.
+const FREE_PLAN_RECHECK_MS = 15 * 60 * 1000;
 const syncTokenCache = new StoredMap("syncTokens");
 const projectCache = new StoredMap("projectCache");
 const accountSettingsCache = new StoredMap("accountSettings");
@@ -150,6 +153,27 @@ async function applySseUsageFallback(data) {
 	if (!data.loadError) {
 		data.readingState = fresh.length === 2 ? 'complete' : fresh.length ? 'partial' : 'empty';
 	}
+}
+
+function tierFromOrg(org) {
+	// Tiers are... really weird now. I'm using a combination of many indicators to try and determine the right one.
+	const capabilities = org.capabilities || [];
+	const hasMaxCapability = capabilities.includes("claude_max");
+	const hasProCapability = capabilities.includes("claude_pro");
+	const hasRavenType = !!org.raven_type // Just true if it's non-null, Raven = Claude Team
+	const rateLimitTier = org?.rate_limit_tier || "default_claude_ai";
+	// default_claude_ai is free AND pro, because of course it's weird
+	// default_claude_max_5x is max 5x
+	// default_claude_max_20x is max 20x (I think, but unverified as of now, I will just assume that if it's NOT 5x then it's 20x)
+
+	if (hasRavenType) return "claude_team";
+
+	if (hasMaxCapability) {
+		return rateLimitTier.includes("5x") ? "claude_max_5x" : "claude_max_20x";
+	}
+	if (hasProCapability) return "claude_pro";
+
+	return "claude_free";
 }
 
 // Pure HTTP/API layer
@@ -354,9 +378,13 @@ class ClaudeAPI {
 	}
 
 	async getOrgInfo(skipCache = false) {
+		let cached = null;
 		try {
-			const cached = await subscriptionTiersCache.get(this.orgId);
-			if (cached && !skipCache && typeof cached === 'object' && Array.isArray(cached.capabilities)) return cached;
+			cached = await subscriptionTiersCache.get(this.orgId);
+			if (!Array.isArray(cached?.capabilities)) cached = null;
+			// Entries saved by older versions have no checkedAt, so a saved Free one is rechecked at once.
+			const fresh = cached && (tierFromOrg(cached) !== 'claude_free' || Date.now() - cached.checkedAt < FREE_PLAN_RECHECK_MS);
+			if (fresh && !skipCache) return cached;
 			const appStartData = await this.getRequest(`/bootstrap/${this.orgId}/app_start?statsig_hashing_algorithm=djb2`);
 			const memberships = appStartData.account?.memberships || [];
 			const org = memberships.find(membership => membership.organization.uuid === this.orgId)?.organization;
@@ -365,13 +393,13 @@ class ClaudeAPI {
 			await Log("Fetched org info for:", this.orgId, org?.name?.replace(/[^\s@]+@[^\s@']+/g, '[email]'));
 			if (!org || !Array.isArray(org.capabilities)) {
 				await Log("warn", "Org info missing capabilities; not caching:", this.orgId);
-				return null;
+				return cached;
 			}
-			await subscriptionTiersCache.set(this.orgId, org, 24 * 60 * 60 * 1000);
+			await subscriptionTiersCache.set(this.orgId, { ...org, checkedAt: Date.now() }, 24 * 60 * 60 * 1000);
 			return org;
 		} catch (error) {
 			await Log("error", "Failed to fetch org info:", error);
-			return null;
+			return cached;
 		}
 	}
 
@@ -379,24 +407,7 @@ class ClaudeAPI {
 		const org = await this.getOrgInfo(skipCache);
 		if (!org || !Array.isArray(org.capabilities)) return "unknown";
 
-		// Tiers are... really weird now. I'm using a combination of many indicators to try and determine the right one.
-		const capabilities = org.capabilities || [];
-		const hasMaxCapability = capabilities.includes("claude_max");
-		const hasProCapability = capabilities.includes("claude_pro");
-		const hasRavenType = !!org.raven_type // Just true if it's non-null, Raven = Claude Team
-		const rateLimitTier = org?.rate_limit_tier || "default_claude_ai";
-		// default_claude_ai is free AND pro, because of course it's weird
-		// default_claude_max_5x is max 5x
-		// default_claude_max_20x is max 20x (I think, but unverified as of now, I will just assume that if it's NOT 5x then it's 20x)
-
-		if (hasRavenType) return "claude_team";
-
-		if (hasMaxCapability) {
-			return rateLimitTier.includes("5x") ? "claude_max_5x" : "claude_max_20x";
-		}
-		if (hasProCapability) return "claude_pro";
-
-		return "claude_free";
+		return tierFromOrg(org);
 	}
 }
 

@@ -258,7 +258,74 @@ function showNotification(title, body) {
 // ── In-app update ───────────────────────────────────────────
 let activeUpdate;
 
+async function fetchRelease(target) {
+  const loaded = extensionsBySession.get(target.session);
+  if (!loaded?.version) throw new Error('Could not identify the loaded tracker version');
+  const { fetchUpdateStatus } = await import(pathToFileURL(path.join(loaded.dir, 'bg-components', 'update-check.js')).href);
+  return fetchUpdateStatus((url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(15000) }), loaded.version, 'other');
+}
+
+async function downloadPackage({ url, signatureUrl, size }, dir, onProgress) {
+  const allowedHosts = ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'];
+  const zipPath = path.join(dir, 'update.zip');
+  await updater.downloadToFile(url, zipPath, { expectedSize: size, allowedHosts, onProgress });
+  await updater.downloadToFile(signatureUrl, zipPath + '.sig', { expectedSize: 64, allowedHosts });
+  return zipPath;
+}
+
+// ── Automatic update ────────────────────────────────────────
+// A checked package waits here and is installed while Claude quits, so the files of a running
+// tracker are never replaced. If Claude is killed instead, the next start downloads it again.
+const AUTO_UPDATE_DIR = path.join(updater.tempDir(ROOT), 'auto-update');
+const AUTO_UPDATE_RETRY_MS = 60 * 60 * 1000;
+const autoUpdate = { wanted: false, busy: false, ready: null, retryAt: 0 };
+
+function dropAutoUpdate() {
+  autoUpdate.ready = null;
+  try { fs.rmSync(AUTO_UPDATE_DIR, { recursive: true, force: true }); } catch {}
+}
+
+async function handleAutoUpdate(payload, target) {
+  autoUpdate.wanted = payload.auto === true;
+  if (!autoUpdate.wanted) {
+    if (!autoUpdate.busy) dropAutoUpdate();
+    return;
+  }
+  if (autoUpdate.busy || activeUpdate || autoUpdate.ready?.version === payload.version || Date.now() < autoUpdate.retryAt) return;
+  autoUpdate.busy = true;
+  try {
+    // Trust only what GitHub says, never the version or address in the message.
+    const status = await fetchRelease(target);
+    if (!status.updateAvailable || !status.extension) return;
+    dropAutoUpdate();
+    fs.mkdirSync(AUTO_UPDATE_DIR, { recursive: true });
+    const zipPath = await downloadPackage(status.extension, AUTO_UPDATE_DIR);
+    updater.verifyUpdateZip(zipPath, status.extension.sha256);
+    if (!autoUpdate.wanted) return;
+    autoUpdate.ready = { version: status.latestVersion, sha256: status.extension.sha256, zipPath };
+    showNotification('Claude Count Usage', `Version ${status.latestVersion} is ready. It will be installed when you quit Claude.`);
+  } catch (error) {
+    autoUpdate.retryAt = Date.now() + AUTO_UPDATE_RETRY_MS;
+    console.error('[CCU] Automatic update failed:', redact(error));
+  } finally {
+    autoUpdate.busy = false;
+    if (!autoUpdate.ready) dropAutoUpdate();
+  }
+}
+
+function installAutoUpdate() {
+  const { ready } = autoUpdate;
+  if (!ready) return;
+  autoUpdate.ready = null;
+  // Finishes before it returns, see applyUpdateZip. It checks the package again first.
+  updater.applyUpdateZip({ zipPath: ready.zipPath, sha256: ready.sha256, root: ROOT, version: ready.version })
+    .catch(error => console.error('[CCU] Automatic update failed:', redact(error)));
+  dropAutoUpdate();
+}
+app.on('will-quit', installAutoUpdate);
+
 async function handleUpdateRequest(payload, target) {
+  if (typeof payload?.auto === 'boolean') return handleAutoUpdate(payload, target);
   if (activeUpdate) {
     activeUpdate.targets.add(target);
     emitUpdateState(activeUpdate.state, target);
@@ -273,14 +340,10 @@ async function handleUpdateRequest(payload, target) {
 
   let staging;
   try {
-    const loaded = extensionsBySession.get(target.session);
-    if (!loaded?.version) throw new Error('Could not identify the loaded tracker version');
-    const { fetchUpdateStatus } = await import(pathToFileURL(path.join(loaded.dir, 'bg-components', 'update-check.js')).href);
-    const status = await fetchUpdateStatus((url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(15000) }), loaded.version, 'other');
+    const status = await fetchRelease(target);
     if (!status.updateAvailable) throw new Error('The tracker is already up to date');
     if (status.latestVersion !== payload?.version) throw new Error('The release changed. Check for updates again.');
     if (!status.extension) throw new Error(status.packageError);
-    const { url, sha256, size } = status.extension;
 
     const consent = await dialog.showMessageBox({
       type: 'question', message: `Claude Count Usage ${status.latestVersion} is available. Install now?`,
@@ -290,19 +353,11 @@ async function handleUpdateRequest(payload, target) {
 
     fs.mkdirSync(updater.tempDir(ROOT), { recursive: true });
     staging = fs.mkdtempSync(path.join(updater.tempDir(ROOT), 'download-'));
-    const zipPath = path.join(staging, 'update.zip');
     emit({ phase: 'downloading', percent: 0 });
-    await updater.downloadToFile(url, zipPath, {
-      expectedSize: size,
-      allowedHosts: ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'],
-      onProgress: ({ percent }) => emit({ phase: 'downloading', percent: percent ?? 0 })
-    });
-
-    await updater.downloadToFile(status.extension.signatureUrl, zipPath + '.sig', {
-      expectedSize: 64,
-      allowedHosts: ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']
-    });
-    await updater.applyUpdateZip({ zipPath, sha256, root: ROOT, version: status.latestVersion, onProgress: emit });
+    const zipPath = await downloadPackage(status.extension, staging,
+      ({ percent }) => emit({ phase: 'downloading', percent: percent ?? 0 }));
+    dropAutoUpdate();
+    await updater.applyUpdateZip({ zipPath, sha256: status.extension.sha256, root: ROOT, version: status.latestVersion, onProgress: emit });
     try { fs.rmSync(staging, { recursive: true, force: true }); staging = null; } catch {}
     for (let secondsLeft = 3; secondsLeft > 0; secondsLeft--) {
       emit({ phase: 'restarting', percent: 100, secondsLeft });

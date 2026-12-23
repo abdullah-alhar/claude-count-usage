@@ -5,8 +5,8 @@ import { tokenStorageManager, tokenCounter } from './bg-components/tokenManageme
 import { getStrategy } from './bg-components/container-strategy.js';
 import { UsageData, modelFamilyFromVersion, defaultModelForTier, defaultModelVersionForTier } from './shared/dataclasses.js';
 import { translate, normalizeLocale } from './shared/localization.js';
-import { scheduleAlarm, getAlarm, clearAlarm, rearmAlarms, createNotification, requestSelfUpdate } from './bg-components/electron-compat.js';
-import { checkForUpdates, compareVersions, detectPlatform, isStatusStale, UPDATE_CHECK_INTERVAL_MS, UPDATE_STATUS_KEY, AUTO_UPDATE_CHECK_KEY } from './bg-components/update-check.js';
+import { scheduleAlarm, getAlarm, clearAlarm, rearmAlarms, createNotification, requestSelfUpdate, cancelAutoUpdate } from './bg-components/electron-compat.js';
+import { checkForUpdates, compareVersions, detectPlatform, isStatusStale, UPDATE_CHECK_INTERVAL_MS, UPDATE_STATUS_KEY, AUTO_UPDATE_CHECK_KEY, AUTO_INSTALL_KEY } from './bg-components/update-check.js';
 import { invalidateAccountSettings, invalidateProfileTokens, storeSseUsage } from './bg-components/claude-api.js';
 
 const INTERCEPT_PATTERNS = {
@@ -101,6 +101,7 @@ async function handleAlarm(alarmName) {
 
 	if (alarmName === UPDATE_CHECK_ALARM) {
 		await runScheduledUpdateCheck();
+		await requestAutoInstall();
 	}
 }
 
@@ -417,6 +418,8 @@ async function refreshUsageData(message, sender, orgId) {
 	if (!orgId || !sender?.tab) return { success: false, error: 'No active tab or org' };
 	const api = getStrategy().apiForTab(sender.tab, orgId);
 	try {
+		// Refresh is what people press after changing plan, so read the plan again too.
+		await api.getSubscriptionTier(true);
 		const usageData = await refreshUsage(api, orgId);
 		const isError = (typeof usageData.isLoadError === 'function' && usageData.isLoadError()) ||
 			usageData.loadError === true || usageData.fetchSuccess === false;
@@ -1059,11 +1062,20 @@ async function runScheduledUpdateCheck() {
 	return result;
 }
 
+// Claude Desktop only: in a browser there is no main process to install anything.
+async function requestAutoInstall() {
+	if (!navigator.userAgent.includes('Electron')) return false;
+	if (!await getStorageValue(AUTO_UPDATE_CHECK_KEY, true) || !await getStorageValue(AUTO_INSTALL_KEY, true)) return false;
+	const status = await getStorageValue(UPDATE_STATUS_KEY, null);
+	if (!status?.extension || compareVersions(status.latestVersion, browser.runtime.getManifest().version) <= 0) return false;
+	return requestSelfUpdate({ ...status.extension, version: status.latestVersion, auto: true });
+}
+
 messageRegistry.register('electronPageReady', async () => {
 	await ensurePeriodicAlarms();
 	await rearmAlarms();
 	await runUsageHeartbeat('page-ready');
-	await runScheduledUpdateCheck().catch(error => Log("warn", "Update check failed:", error));
+	await runScheduledUpdateCheck().then(requestAutoInstall).catch(error => Log("warn", "Update check failed:", error));
 	return true;
 });
 
@@ -1077,13 +1089,15 @@ messageRegistry.register('electronTabActivated', () => {
 messageRegistry.register('getUpdateStatus', async () => {
 	const currentVersion = browser.runtime.getManifest().version;
 	const autoCheck = await getStorageValue(AUTO_UPDATE_CHECK_KEY, true);
+	const autoInstall = await getStorageValue(AUTO_INSTALL_KEY, true);
 	const status = await getStorageValue(UPDATE_STATUS_KEY, null);
 	if (autoCheck && (isStatusStale(status, Date.now()) || status?.currentVersion !== currentVersion)) {
-		return { currentVersion, autoCheck, status: await runUpdateCheck() };
+		return { currentVersion, autoCheck, autoInstall, status: await runUpdateCheck() };
 	}
 	return {
 		currentVersion,
 		autoCheck,
+		autoInstall,
 		status: status && { ...status, updateAvailable: compareVersions(status.latestVersion, currentVersion) > 0 }
 	};
 });
@@ -1107,7 +1121,15 @@ messageRegistry.register('setAutoUpdateCheck', async (message) => {
 	await setStorageValue(AUTO_UPDATE_CHECK_KEY, !!message.value);
 	await ensurePeriodicAlarms();
 	// Re-enabling after a long time off would otherwise wait a full interval for the first alarm.
-	if (message.value) runScheduledUpdateCheck().catch(error => Log("warn", "Update check failed:", error));
+	if (message.value) runScheduledUpdateCheck().then(requestAutoInstall).catch(error => Log("warn", "Update check failed:", error));
+	else await cancelAutoUpdate();
+	return true;
+});
+
+messageRegistry.register('setAutoInstall', async (message) => {
+	await setStorageValue(AUTO_INSTALL_KEY, !!message.value);
+	if (message.value) await requestAutoInstall();
+	else await cancelAutoUpdate();
 	return true;
 });
 //#endregion

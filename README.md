@@ -23,7 +23,7 @@ Created by [Abdullah Alhar](https://github.com/abdullah-alhar).
 
 ## What it does
 
-**Usage counter** — Session and weekly bars show usage and time until reset. Point at a bar, the Peak badge or a button to see what it means, including estimated tokens and reset times. Open the gear to place the counter in the sidebar, header, or message box, and use the refresh button for a new reading.
+**Usage counter** — Session and weekly bars show usage and time until reset. Point at a bar, the Peak badge or a button to see what it means, including your plan, what is left and reset times. Open the gear to place the counter in the sidebar, header, or message box, and use the refresh button for a new reading.
 
 **Top-bar token stats** — appended below the existing chat heading (the heading itself isn't touched):
 
@@ -68,7 +68,9 @@ Run **uninstall.bat** on Windows. It shows the folders to remove, requires `yes`
 
 ### Updating
 
-The tracker checks for releases every 12 hours. To check sooner, open **Settings → More options → Check for updates now**. **Update now** shows download and installation progress in Claude, asks you to confirm the version, verifies the package’s SHA-256 and Ed25519 signature, and restarts Claude. If the update fails, settings shows the reason and offers a retry. **Download installer manually** opens the separate installer download.
+The Claude Desktop tracker updates itself. It checks GitHub every 12 hours, downloads a new version in the background, verifies its SHA-256 and Ed25519 signature, and installs it when you quit Claude. A notification tells you when one is ready. To turn this off, open **Settings → More options → Install updates automatically**.
+
+To update sooner, open **Settings → More options → Check now**. **Update now** shows download and installation progress in Claude, asks you to confirm the version, verifies the package’s SHA-256 and Ed25519 signature, and restarts Claude. If the update fails, settings shows the reason and offers a retry. **Download installer manually** opens the separate installer download.
 
 The tracker lives in your own user folder (`~/Library/Application Support/ClaudeCountUsage` on macOS, `%APPDATA%\ClaudeCountUsage` on Windows), so updates never touch the signed Claude.app bundle and never ask for an admin password.
 
@@ -97,15 +99,15 @@ It covers the Claude version, patch, file hashes, signature and scheduled repair
 ## Features
 
 - Session (5 hours) and weekly bars, with time left
-- Hover cards with estimated tokens, reset times and what each part means
+- Hover cards with your plan, what is left, reset times and what each part means
 - Peak hours badge, shown in your own time
 - Yellow at 70% and red at 90%
 - Sidebar, header or message box, in light and dark mode
 - Token, cost and cache numbers above the chat
 - Refresh every 2 minutes and after each reply
-- Update check and one-click update
+- Automatic updates that you can turn off
 
-Token totals are estimates. Claude reports only percentages.
+Limits are shown in percent only, because that is all Claude reports.
 
 ---
 

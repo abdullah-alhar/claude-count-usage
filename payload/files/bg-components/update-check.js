@@ -11,6 +11,7 @@ export const MANIFEST_ASSET_NAME = 'latest.json';
 export const UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 export const UPDATE_STATUS_KEY = 'updateCheckStatus';
 export const AUTO_UPDATE_CHECK_KEY = 'autoUpdateCheck';
+export const AUTO_INSTALL_KEY = 'autoInstallUpdates';
 
 function versionParts(version) {
 	return String(version || '')

@@ -223,10 +223,6 @@ function createUISandbox() {
 		requestAnimationFrame: () => {},
 		cancelAnimationFrame: () => {},
 		CONFIG: {
-			ESTIMATED_CAPS: {
-				claude_pro: { session: 45000, weekly: 150000 },
-				claude_free: {}
-			},
 			MODELS: ['Opus', 'Sonnet', 'Haiku'],
 			DEFAULT_MODEL_VERSION_BY_TIER: {},
 			DEFAULT_MODEL_VERSION: 'claude-3-5-sonnet-20241022'

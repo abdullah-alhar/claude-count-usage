@@ -161,8 +161,8 @@ class SettingsCard {
 
 	createSection(titleKey) {
 		const container = this.el('section', 'ut-settings-section');
-		container.appendChild(this.el('h4', 'ut-settings-section-title text-text-500', localize(titleKey)));
-		const group = this.el('div', 'ut-settings-group');
+		container.appendChild(this.el('div', 'sec', localize(titleKey)));
+		const group = this.el('div', 'grp');
 		container.appendChild(group);
 		return { container, group };
 	}
@@ -171,9 +171,16 @@ class SettingsCard {
 		return this.el('div', 'ut-settings-row' + (extraClass ? ' ' + extraClass : ''));
 	}
 
-	createSwitch(labelText, onChange) {
+	// A row label with an optional muted line under it.
+	createLabel(text, hint) {
+		const label = this.el('span', 'lbl ut-settings-row-label', text);
+		if (hint) label.appendChild(this.el('small', '', hint));
+		return label;
+	}
+
+	createSwitch(labelText, hint, onChange) {
 		const row = this.el('label', 'ut-settings-row ut-settings-switch-row');
-		const text = this.el('span', 'ut-settings-row-label text-text-100', labelText);
+		const text = this.createLabel(labelText, hint);
 
 		const input = document.createElement('input');
 		input.type = 'checkbox';
@@ -273,7 +280,7 @@ class SettingsCard {
 			// Both pages share one height, so switching never resizes or moves the panel.
 			if (show) card.style.height = card.getBoundingClientRect().height + 'px';
 			else card.style.height = '';
-			body.hidden = more.hidden = show;
+			body.hidden = footer.hidden = show;
 			advanced.hidden = back.hidden = !show;
 			title.textContent = show ? 'More options' : 'Usage settings';
 			if (!show) return;
@@ -358,8 +365,8 @@ class SettingsCard {
 
 		// Version + status line and the check button; filled by renderUpdateStatus()
 		const checkRow = this.createRow('ut-settings-row-split');
-		const updateInfo = this.el('div', 'ut-settings-update-line');
-		const updateCheckBtn = this.createButton(localize('settings.update_check_now'), 'secondary', () => this.checkForUpdatesNow());
+		const updateInfo = this.el('div', 'lbl');
+		const updateCheckBtn = this.createButton(localize('settings.update_check_short'), 'secondary', () => this.checkForUpdatesNow());
 		checkRow.appendChild(updateInfo);
 		checkRow.appendChild(updateCheckBtn);
 		group.appendChild(checkRow);
@@ -372,8 +379,9 @@ class SettingsCard {
 		updateCallout.style.display = 'none';
 		group.appendChild(updateCallout);
 
-		const { row: autoRow, input: updateAutoToggle } = this.createSwitch(localize('settings.update_auto'), async (checked) => {
+		const { row: autoRow, input: updateAutoToggle } = this.createSwitch(localize('settings.update_auto'), localize('settings.update_auto_short'), async (checked) => {
 			try {
+				if (installToggle) installToggle.disabled = !checked;
 				await sendBackgroundMessage({ type: 'setAutoUpdateCheck', value: checked });
 			} catch (e) {
 				await Log('warn', 'Settings: Failed to save automatic update check toggle:', e);
@@ -382,7 +390,21 @@ class SettingsCard {
 		autoRow.title = localize('settings.update_auto_hint');
 		group.appendChild(autoRow);
 
-		return { container, updateInfo, updateCallout, updateAutoToggle, updateCheckBtn, updateCheckStatus };
+		// A browser extension cannot install its own updates.
+		let installToggle = null;
+		if (isElectron) {
+			const { row, input } = this.createSwitch(localize('settings.auto_install'), localize('settings.auto_install_hint'), async (checked) => {
+				try {
+					await sendBackgroundMessage({ type: 'setAutoInstall', value: checked });
+				} catch (e) {
+					await Log('warn', 'Settings: Failed to save automatic install toggle:', e);
+				}
+			});
+			installToggle = input;
+			group.appendChild(row);
+		}
+
+		return { container, updateInfo, updateCallout, updateAutoToggle, installToggle, updateCheckBtn, updateCheckStatus };
 	}
 
 	renderUpdateStatus(currentVersion, status) {
@@ -401,7 +423,6 @@ class SettingsCard {
 			stateColor = RED_WARNING;
 		} else if (status?.latestVersion) {
 			stateText = localize('settings.update_up_to_date');
-			stateColor = SUCCESS_GREEN;
 		}
 		if (currentVersion && stateText) headerVersion.textContent += ', ' + stateText.replace(/^[✓✗]\s*/, '').replace(/^./, c => c.toLowerCase());
 		if (!updateInfo) return;
@@ -410,7 +431,8 @@ class SettingsCard {
 		updateCallout.style.display = 'none';
 		this.updateAction = null;
 		this.lastStatus = status;
-		const stateLine = this.el('div', 'ut-settings-row-label text-text-300', stateText || localize('settings.update_never'));
+		if (currentVersion) updateInfo.appendChild(this.el('div', '', localize('settings.update_version_short', { version: currentVersion })));
+		const stateLine = this.el('small', '', (stateText || localize('settings.update_never')).replace(/^[✓✗]\s*/, ''));
 		if (stateColor) stateLine.style.color = stateColor;
 		stateLine.title = status?.checkedAt
 			? localize('settings.update_checked_at', { time: formatRelativeTime(status.checkedAt) }) + (status.error ? ` — ${status.error}` : '')
@@ -589,10 +611,13 @@ class SettingsCard {
 	// ── 4. More ──────────────────────────────────────────────────────────────
 
 	createMoreSection() {
-		const { container, group } = this.createSection('settings.section_more');
+		const container = this.el('div');
+		const { container: language, group } = this.createSection('settings.section_language');
+		const help = this.createSection('settings.section_help');
+		container.append(language, help.container);
 
 		const row = this.createRow('ut-settings-row-split');
-		row.appendChild(this.el('span', 'ut-settings-row-label text-text-100', localize('settings.language_label')));
+		row.appendChild(this.createLabel(localize('settings.language_label')));
 		const languageSelect = document.createElement('select');
 		languageSelect.className = 'ut-settings-input ut-settings-select bg-bg-100 text-text-100 text-xs';
 		const auto = this.el('option', '', localize('settings.language_auto'));
@@ -615,7 +640,7 @@ class SettingsCard {
 		group.appendChild(languageReloadRow);
 
 		const debug = this.createDebugRows();
-		group.appendChild(debug.row);
+		help.group.append(...debug.rows);
 
 		return { container, languageSelect, languageRow: row, languageReloadRow, ...debug.elements };
 	}
@@ -633,45 +658,46 @@ class SettingsCard {
 	}
 
 	createDebugRows() {
-		const row = this.createRow('ut-settings-row-stack');
-		const head = this.el('div', 'ut-settings-action-row');
-		const label = this.el('span', 'ut-settings-row-label text-text-100', localize('common.debug_logs'));
-		label.title = localize('settings.debug_hint');
+		const reportRow = this.createRow('ut-settings-row-split');
 		const debugStatus = this.el('span', 'ut-settings-status text-xs');
+		debugStatus.setAttribute('role', 'status');
+		reportRow.appendChild(this.createLabel(localize('settings.report_label'), localize('settings.report_hint')));
+		reportRow.appendChild(debugStatus);
+		reportRow.appendChild(this.createButton(localize('settings.report_copy'), 'secondary', () => this.copyReport()));
+
+		const advancedBtn = this.el('button', 'ut-settings-row ut-settings-row-split ut-settings-more');
+		advancedBtn.type = 'button';
+		advancedBtn.setAttribute('aria-expanded', 'false');
+		advancedBtn.appendChild(this.createLabel(localize('settings.advanced'), localize('settings.advanced_hint')));
+		advancedBtn.insertAdjacentHTML?.('beforeend', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>');
+
+		const row = this.createRow('ut-settings-row-stack');
+		row.hidden = true;
+		advancedBtn.addEventListener('click', () => {
+			row.hidden = !row.hidden;
+			advancedBtn.setAttribute('aria-expanded', String(!row.hidden));
+			if (!row.hidden) row.scrollIntoView({ block: 'nearest' });
+		});
 		const debugToggleBtn = this.createButton(localize('settings.debug_show'), 'secondary', () => this.toggleDebugLogs());
-		const debugCopyBtn = this.createButton(localize('settings.debug_copy'), 'secondary', () => this.copyDebugLogs());
-		debugCopyBtn.title = localize('settings.debug_hint');
-		head.appendChild(label);
-		head.appendChild(debugStatus);
-		head.appendChild(debugToggleBtn);
-		head.appendChild(debugCopyBtn);
-		row.appendChild(head);
+		row.appendChild(debugToggleBtn);
+		const debugLogView = this.el('pre', 'ut-settings-log-view bg-bg-100 text-text-300');
+		debugLogView.style.display = 'none';
+		row.appendChild(debugLogView);
+		const debugClearRow = this.createButton(localize('settings.clear'), 'secondary', () => this.clearDebugLogs());
+		debugClearRow.style.display = 'none';
+		row.appendChild(debugClearRow);
+
 		row.appendChild(this.createButton('Toggle network diagnostics', 'secondary', async () => {
 			const enabled = localStorage.getItem('claude_usage_debug_net') !== '1';
 			localStorage.setItem('claude_usage_debug_net', enabled ? '1' : '0');
 			await browser.storage.local.set({ debug_mode_until: enabled ? Date.now() + 86400000 : 0 });
 			location.reload();
 		}));
-		row.appendChild(this.createButton('Copy network diagnostics', 'secondary', async () => {
-			try {
-				await navigator.clipboard.writeText(networkDiagnosticsText());
-				debugStatus.textContent = localize('settings.debug_copied');
-			} catch {
-				debugStatus.textContent = 'Clipboard unavailable';
-			}
-		}));
-		row.appendChild(this.createButton('Copy layout diagnostics', 'secondary', () => this.copyLayoutDiagnostics()));
+		row.appendChild(this.createButton('Copy network diagnostics', 'secondary', () => this.copyText(networkDiagnosticsText)));
+		row.appendChild(this.createButton('Copy layout diagnostics', 'secondary', () =>
+			this.copyText(() => JSON.stringify(collectLayoutDiagnostics(document, window), null, 2))));
 
-		const debugLogView = this.el('pre', 'ut-settings-log-view bg-bg-100 text-text-300');
-		debugLogView.style.display = 'none';
-		row.appendChild(debugLogView);
-
-		const debugClearRow = this.el('div', 'ut-settings-action-row ut-settings-log-actions');
-		debugClearRow.style.display = 'none';
-		debugClearRow.appendChild(this.createButton(localize('settings.clear'), 'secondary', () => this.clearDebugLogs()));
-		row.appendChild(debugClearRow);
-
-		return { row, elements: { debugStatus, debugToggleBtn, debugLogView, debugClearRow } };
+		return { rows: [reportRow, advancedBtn, row], elements: { debugStatus, debugToggleBtn, debugLogView, debugClearRow } };
 	}
 
 	async readDebugLogText(limit) {
@@ -720,34 +746,28 @@ class SettingsCard {
 		}
 	}
 
-	async copyDebugLogs() {
+	async copyText(build) {
 		const status = this.elements.debugStatus;
 		try {
-			const text = await this.readDebugLogText();
-			await navigator.clipboard.writeText(`${this.debugLogHeader()}\n${text || localize('settings.debug_empty')}`);
-			status.style.color = SUCCESS_GREEN;
+			await navigator.clipboard.writeText(await build());
+			status.style.color = '';
 			status.textContent = localize('settings.debug_copied');
 		} catch (e) {
 			status.style.color = RED_WARNING;
 			status.textContent = '✗';
-			await Log('warn', 'Settings: Copying debug logs failed:', e);
+			await Log('warn', 'Settings: Copying diagnostics failed:', e);
 		}
 		setTimeout(() => { status.textContent = ''; }, 2000);
 	}
 
-	async copyLayoutDiagnostics() {
-		const status = this.elements.debugStatus;
-		try {
-			const json = JSON.stringify(collectLayoutDiagnostics(document, window), null, 2);
-			await navigator.clipboard.writeText(json);
-			status.style.color = SUCCESS_GREEN;
-			status.textContent = localize('settings.debug_copied');
-		} catch (e) {
-			status.style.color = RED_WARNING;
-			status.textContent = 'Clipboard unavailable';
-			await Log('warn', 'Settings: Copying layout diagnostics failed:', e);
-		}
-		setTimeout(() => { status.textContent = ''; }, 2000);
+	// Everything a bug report needs, in one paste.
+	copyReport() {
+		return this.copyText(async () => [
+			this.debugLogHeader(),
+			await this.readDebugLogText() || localize('settings.debug_empty'),
+			networkDiagnosticsText(),
+			JSON.stringify(collectLayoutDiagnostics(document, window))
+		].join('\n\n'));
 	}
 
 	async clearDebugLogs() {
@@ -772,9 +792,7 @@ class SettingsCard {
 		try {
 			const info = await sendBackgroundMessage({ type: 'getUpdateStatus' });
 			this.updateInfo = info;
-			if (this.elements.updateAutoToggle) {
-				this.elements.updateAutoToggle.checked = info?.autoCheck !== false;
-			}
+			if (this.elements.updateAutoToggle) this.syncUpdateToggles();
 			this.renderUpdateStatus(info?.currentVersion, info?.status);
 		} catch (e) {
 			await Log('warn', 'Settings: Failed to load update status:', e);
@@ -782,8 +800,16 @@ class SettingsCard {
 
 	}
 
+	syncUpdateToggles() {
+		const { updateAutoToggle, installToggle } = this.elements;
+		updateAutoToggle.checked = this.updateInfo?.autoCheck !== false;
+		if (!installToggle) return;
+		installToggle.checked = this.updateInfo?.autoInstall !== false;
+		installToggle.disabled = !updateAutoToggle.checked;
+	}
+
 	async loadAdvancedState() {
-		this.elements.updateAutoToggle.checked = this.updateInfo?.autoCheck !== false;
+		this.syncUpdateToggles();
 		try {
 			const override = await sendBackgroundMessage({ type: 'getLanguageOverride' });
 			this.elements.languageSelect.value = override && LANGUAGE_NAMES[override] ? override : '';

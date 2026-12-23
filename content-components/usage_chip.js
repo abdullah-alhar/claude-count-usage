@@ -40,16 +40,16 @@ const CounterView = (() => {
 	const message = '<div class="message" hidden></div>';
 	const sidebar = `<div class="strip"><div class="head"><span class="title">Usage</span>${peak}<span class="gap"></span>${refresh}${gear}</div>${meters}${message}</div>`;
 	const line = `<div class="strip">${meters}${message}${peak}<span class="gap"></span>${refresh}${gear}</div>`;
-	const toggle = (name, label) => `<div class="li"><span>${label}</span><button role="switch" aria-checked="true" class="sw" aria-label="${name}"><span></span></button></div>`;
+	const toggle = (name, label, hint = '') => `<div class="li"><span class="lbl">${label}${hint && `<small>${hint}</small>`}</span><button role="switch" aria-checked="true" class="sw" aria-label="${name}"><span></span></button></div>`;
 	const settings = `<div class="w sheet">
 <div class="sheet-head"><button class="ib" aria-label="Back" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button><span class="title">Usage settings</span><span class="gap"></span><button class="ib" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
 <div class="sheet-body">
 <div class="sec">Where to show it</div>
 <div class="seg"><button data-placement="sidebar" aria-pressed="true">Sidebar</button><button data-placement="header" aria-pressed="false">Header</button><button data-placement="composer" aria-pressed="false">Message box</button></div>
 <div class="sec">What to show</div>
-${toggle('Session', 'Session, 5 hours')}${toggle('Weekly', 'Weekly, 7 days')}${toggle('Peak', 'Peak hours badge')}${toggle('Extra', 'Extra usage')}
+<div class="grp">${toggle('Session', 'Session limit')}${toggle('Weekly', 'Weekly limit')}${toggle('Peak', 'Peak hours badge', 'Shows when limits run out faster')}${toggle('Extra', 'Extra usage', 'Money spent after your plan runs out')}</div>
 <div class="sec">Alerts</div>
-${toggle('Warn', `Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%`)}${toggle('Reset', 'Notify when a limit resets')}
+<div class="grp">${toggle('Warn', 'Warn me', `At ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%`)}${toggle('Reset', 'Tell me when a limit resets')}</div>
 </div>
 <div class="sheet-foot"><span class="version">–</span><span class="gap"></span><button class="btn" data-action="more">More options</button></div>
 </div>`;
@@ -87,7 +87,12 @@ button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.u
 .btn{min-height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:transparent;font-size:13px;white-space:nowrap}
 .btn:hover:not(:disabled){background:var(--fill)}
 .btn:disabled{opacity:.5;cursor:default}
-.li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:36px}
+.grp{border:1px solid var(--line);border-radius:12px;padding:0 12px}
+.grp>*+*{border-top:1px solid var(--line)}
+.li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:42px}
+.lbl{min-width:0}
+.lbl small{display:block;font-size:12px;color:var(--muted)}
+.li:has(small){min-height:50px}
 .sw{width:36px;height:20px;flex:none;border-radius:10px;border:none;background:var(--blue);padding:2px;display:flex}
 .sw span{width:16px;height:16px;border-radius:50%;background:#fff;transform:translateX(16px);transition:transform .15s ease-out}
 .sw.off{background:color-mix(in srgb,currentColor 28%,transparent)}
@@ -150,10 +155,12 @@ button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.u
 			.tip .top b{font-weight:500;white-space:nowrap}
 			.tip .ends span+span,.tip small{color:var(--muted)}
 			.tip small{font-size:11px}
-			.ut-settings-section-title{margin:16px 0 6px;font-size:12px;font-weight:400;color:var(--muted)}
-			.ut-settings-row{display:flex;align-items:center;gap:10px;min-height:36px;padding-block:2px}
+			.ut-settings-row{display:flex;align-items:center;gap:10px;min-height:42px;box-sizing:border-box;padding-block:6px}
 			.ut-settings-row-split,.ut-settings-switch-row{justify-content:space-between}
-			.ut-settings-row-stack{flex-direction:column;align-items:stretch;gap:8px;padding-top:8px}
+			.ut-settings-row-stack{flex-direction:column;align-items:stretch;gap:8px;padding-block:10px}
+			.ut-settings-more{width:100%;padding-inline:0;border-width:1px 0 0;background:transparent;text-align:start}
+			.ut-settings-more svg{flex:none;color:var(--muted);transition:transform .15s ease-out}
+			.ut-settings-more[aria-expanded=true] svg{transform:rotate(90deg)}
 			.ut-settings-row-label{min-width:0}
 			.ut-settings-switch-row{position:relative;cursor:pointer}
 			.ut-switch-input{position:absolute;opacity:0;width:1px;height:1px}
@@ -161,6 +168,7 @@ button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.u
 			.ut-switch::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s ease-out}
 			.ut-switch-input:checked+.ut-switch{background:var(--blue)}
 			.ut-switch-input:checked+.ut-switch::after{transform:translateX(16px)}
+			.ut-switch-input:disabled+.ut-switch{opacity:.4}
 			.ut-settings-btn{flex:none;min-height:30px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:transparent;font-size:12px}
 			.ut-settings-btn:hover:not(:disabled){background:var(--fill)}
 			.ut-settings-btn:disabled{opacity:.5;cursor:default}
@@ -172,7 +180,7 @@ button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.u
 			.ut-settings-inline-status,.ut-settings-hint,.ut-settings-update-notes{font-size:12px;color:var(--muted)}
 			.ut-settings-link{color:var(--blue);font-size:12px}
 			.ut-settings-row-note>*{flex:1}
-			.ut-settings-update-callout{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+			.ut-settings-update-callout{display:flex;flex-direction:column;gap:8px;padding-block:4px}
 			.ut-settings-update-versions{display:flex;gap:8px;font-weight:500}
 			.ut-settings-update-notes{max-height:72px;overflow:auto;white-space:pre-wrap}
 			.ut-settings-update-progress-bar{height:4px;margin-top:8px;border-radius:2px;background:var(--line);overflow:hidden}
@@ -228,8 +236,11 @@ button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.u
 })();
 
 // Hover card content. `bar` draws a full-width track with a label under each end.
-// Claude reports percentages only, so token counts come from CONFIG.ESTIMATED_CAPS and say so.
-function usageTip(key, meter, cap) {
+// Claude reports percentages only, so there are no token totals here.
+const PLAN_NAMES = { claude_free: 'Free plan', claude_pro: 'Pro plan', claude_team: 'Team plan',
+	claude_max_5x: 'Max plan', claude_max_20x: 'Max plan' };
+
+function usageTip(key, meter, tier) {
 	const title = key === 'weekly' ? 'Weekly limit, 7 days' : 'Session limit, 5 hours';
 	const lines = [];
 	if (meter.time !== '–') lines.push(`Resets ${meter.reset}, in ${meter.time}`);
@@ -238,18 +249,14 @@ function usageTip(key, meter, cap) {
 	if (meter.percent == null) return { title, lines: ['No reading yet.', ...lines], note: null };
 
 	const percent = Math.round(meter.percent);
-	const count = n => Math.round(n).toLocaleString('en-US');
 	return {
 		title,
-		value: percent + '%',
+		value: percent + '% used',
 		bar: {
 			meter: key, severity: getSeverity(meter.percent), percent: meter.percent,
-			ends: cap > 0 ? [`${count(cap * meter.percent / 100)} used`, `of about ${count(cap)} tokens`]
-				: [`${percent}% used`, `${Math.max(0, 100 - percent)}% left`]
+			ends: [PLAN_NAMES[tier] || '', `${Math.max(0, 100 - percent)}% left`]
 		},
-		lines,
-		note: cap > 0 ? 'Token numbers are estimates. Claude only reports the percentage.'
-			: 'Claude does not report a token total for this limit.'
+		lines
 	};
 }
 
@@ -609,9 +616,7 @@ class UsageChip {
 		const i = FREE_PLAN_WINDOWS.indexOf(kind);
 		const meter = this.meters?.[i];
 		if (!meter) return null;
-		let cap = CONFIG?.ESTIMATED_CAPS?.[this.ui.state.usageData?.subscriptionTier]?.[kind];
-		if (cap && kind === 'session' && isPeakHours()) cap /= CONFIG.PEAK_SESSION_MULTIPLIER;
-		return usageTip(kind, meter, cap);
+		return usageTip(kind, meter, this.ui.state.usageData?.subscriptionTier);
 	}
 
 	showTip() {

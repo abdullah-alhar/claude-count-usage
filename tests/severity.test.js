@@ -250,32 +250,31 @@ test('alert level matches severity level across all unified thresholds', () => {
 
 test('settings text is derived from SEVERITY_THRESHOLDS and matches reference/settings.html', () => {
   assert.deepEqual(SEVERITY_THRESHOLDS, { warning: 70, critical: 90 });
-  const expectedText = `Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%`;
+  const expectedText = `At ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%`;
 
   const CounterView = loadCounterView();
   const settingsNode = CounterView.settings();
   assert.ok(settingsNode.textContent.includes(expectedText), `CounterView.settings() missing "${expectedText}"`);
 
   const chipSrc = fs.readFileSync(path.join(__dirname, '../content-components/usage_chip.js'), 'utf8');
-  assert.ok(chipSrc.includes('Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%'));
+  assert.ok(chipSrc.includes('At ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%'));
   assert.ok(!chipSrc.includes('80%'), 'usage_chip.js must not contain stale 80% threshold');
   assert.ok(!chipSrc.includes('95%'), 'usage_chip.js must not contain stale 95% threshold');
 
   const refSettings = fs.readFileSync(path.join(__dirname, '../reference/settings.html'), 'utf8');
   assert.ok(refSettings.includes(expectedText), `reference/settings.html missing "${expectedText}"`);
-  assert.ok(!refSettings.includes('Warn at 80% and 95%'));
+  assert.ok(!refSettings.includes('At 80% and 95%'));
 });
 
-test('hover card shows used and total tokens, and says when no total is known', () => {
+test('hover card shows the plan and what is left, and never a token total', () => {
   const meter = { percent: 16, time: '4h 48m', reset: '12:30 AM', retained: 'Last known · Fri 07:39 PM' };
-  const known = usageTip('session', meter, 250000);
-  assert.deepEqual(known.bar.ends, ['40,000 used', 'of about 250,000 tokens']);
-  assert.deepEqual(known.lines, ['Resets 12:30 AM, in 4h 48m', meter.retained]);
-  assert.match(known.note, /estimates/);
-  const unknown = usageTip('weekly', { ...meter, percent: 24 }, undefined);
-  assert.deepEqual(unknown.bar.ends, ['24% used', '76% left']);
-  assert.match(unknown.note, /does not report a token total/);
-  assert.equal(usageTip('session', { percent: null, time: '—', reset: '—' }, 250000).bar, undefined);
+  const pro = usageTip('session', meter, 'claude_pro');
+  assert.equal(pro.value, '16% used');
+  assert.deepEqual(pro.bar.ends, ['Pro plan', '84% left']);
+  assert.deepEqual(pro.lines, ['Resets 12:30 AM, in 4h 48m', meter.retained]);
+  assert.deepEqual(usageTip('weekly', meter, 'unknown').bar.ends, ['', '84% left']);
+  assert.ok(!/token/i.test(JSON.stringify(pro)));
+  assert.equal(usageTip('session', { percent: null, time: '—', reset: '—' }, 'claude_pro').bar, undefined);
 });
 
 test('peak hover card counts down to 11:00 Pacific in winter and summer', () => {

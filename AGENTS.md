@@ -25,8 +25,8 @@ Two sections apply: workflow rules (how to work) and v2 implementation rules (ho
 1. One component, three placements (sidebar / header / message box, called `composer` in code). The SAME data and the SAME controls appear in all three.
 2. Always visible: Session % + bar + time left, Weekly % + bar + time left, and the Peak badge during peak hours. No click needed.
 3. Refresh and gear are visible in EVERY placement. Settings must open from every placement.
-4. There is no expand arrow. Extra detail (estimated tokens, reset time, what Peak means, what a button does) goes in the hover card. The card sits outside the counter, ignores clicks, and also opens by keyboard focus.
-5. Token totals are estimates and must say so. Claude reports only percentages.
+4. There is no expand arrow. Extra detail (plan, percent left, reset time, what Peak means, what a button does) goes in the hover card. The card sits outside the counter, ignores clicks, and also opens by keyboard focus.
+5. Do not show token totals for limits. Claude reports only percentages.
 6. With no reading yet, show a short sentence instead of empty bars.
 7. Settings is a 340px panel next to the counter. It must not cover the counter, and must not move or resize while Claude re-renders, on scroll, or when switching to "More options". It may move only when the window is resized or the counter would be under it. Changing placement applies instantly.
 8. Never overlap or hide claude.ai controls (model picker, share, panel toggle). In the header, use only free space; if there is none, fall back to the message box.

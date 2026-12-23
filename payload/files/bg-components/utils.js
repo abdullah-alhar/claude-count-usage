@@ -58,7 +58,6 @@ const CONFIG = {
 	// Severity tiers for usage colors: blue below CAUTION, orange from CAUTION, red from WARNING.
 	"WARNING_THRESHOLD": 0.9,
 	"CAUTION_THRESHOLD": 0.7,
-	"PEAK_SESSION_MULTIPLIER": 1.5,
 	"WARNING": {
 		"LENGTH": 50000,
 		"COST": 250000,
@@ -77,74 +76,8 @@ const CONFIG = {
 	// via getConfig, and its in-page guard must agree with what storeSseUsage persists in
 	// bg-components/claude-api.js. Two copies of this number would drift.
 	"SSE_SAME_WINDOW_TOLERANCE_MS": 60 * 1000,
-	"TOKEN_CACHING_DURATION_MS": 60 * 60 * 1000, // 1 hour
-	"ESTIMATED_CAPS": {
-		// I have no idea. This is very napkin math.
-		"claude_free": {
-			"session": 375000
-		},
-		"claude_pro": {},
-		"claude_team": {},
-		// Genuinely mostly just vibes here, this is just a first draft
-
-		// V5.2 will do telemetry to refine these values
-		"claude_max_5x": {
-			"session": 15 * 10 ** 6,
-			"weekly": 150 * 10 ** 6,	// 10 sessions
-			"sonnetWeekly": 90 * 10 ** 6 // Same as weekly but compensated for sonnet
-		},
-		"claude_max_20x": {}
-	}
+	"TOKEN_CACHING_DURATION_MS": 60 * 60 * 1000 // 1 hour
 };
-
-function fillEstimatedCaps(caps) {
-	// Multipliers relative to pro (the base tier)
-	const tierMultipliers = {
-		claude_pro: 1,
-		claude_team: 1.25, // Just based off the price, no idea how to differentiate between standard and premium team seats
-		claude_max_5x: 5,
-		claude_max_20x: 20,
-	};
-
-	const tiers = Object.keys(tierMultipliers);
-
-	// For session and weekly: find the first tier that has a value,
-	// normalize it back to "pro-equivalent", then fill in the rest.
-	// Priority order: pro → 5x → 20x (due to tiers array order)
-	for (const key of ['session', 'weekly']) {
-		const sourceTier = tiers.find(t => caps[t]?.[key] != null);
-		if (!sourceTier) continue;
-
-		const proEquivalent = caps[sourceTier][key] / tierMultipliers[sourceTier];
-
-		for (const tier of tiers) {
-			caps[tier] ??= {};
-			caps[tier][key] ??= proEquivalent * tierMultipliers[tier];
-		}
-	}
-
-	// fableWeekly is half of the (all-model) weekly cap on every tier that has one
-	for (const tier of tiers) {
-		if (caps[tier]?.weekly != null) {
-			caps[tier].fableWeekly ??= caps[tier].weekly / 2;
-		}
-	}
-
-	// sonnetWeekly only lives on max_5x and max_20x (4x relationship)
-	const max5x = caps.claude_max_5x;
-	const max20x = caps.claude_max_20x;
-	if (max5x && max20x) {
-		if (max5x.sonnetWeekly != null && max20x.sonnetWeekly == null) {
-			max20x.sonnetWeekly = max5x.sonnetWeekly * 4;
-		} else if (max20x.sonnetWeekly != null && max5x.sonnetWeekly == null) {
-			max5x.sonnetWeekly = max20x.sonnetWeekly / 4;
-		}
-	}
-
-	return caps;
-}
-
-CONFIG.ESTIMATED_CAPS = fillEstimatedCaps(CONFIG.ESTIMATED_CAPS);
 
 const FORCE_DEBUG = false; // Set to true to force debug mode
 
