@@ -47,8 +47,6 @@ Install [Node.js](https://nodejs.org) if needed, then paste this into Terminal:
 
 The installer fetches the extension from GitHub and restarts Claude Desktop after installation.
 
-If you downloaded or cloned the whole project, double-click **install.command** in its folder. It installs the version in that folder.
-
 For an existing Claude Desktop installation, the release ZIP also includes a graphical **Install.app**.
 
 Run **uninstall.command** to remove the tracker on macOS. The uninstaller lists the patched app and ClaudeCountUsage folder and asks you to type `yes`. It then downloads and verifies the official Claude Desktop build and puts it in place of the patched app. Chats, settings, and login data are preserved. It needs an internet connection; if the download fails, nothing changes.
@@ -153,6 +151,7 @@ See [PRIVACY.md](PRIVACY.md) for full details.
 
 ## For developers
 
+- To install the version in a cloned or downloaded project folder on a Mac, double-click its `install.command`
 - [Docs index](docs/README.md), [roadmap](docs/ROADMAP.md) and [how to release](docs/RELEASING.md)
 - `npm test` runs the JavaScript tests and `npm run test:go` the Go tests
 - After changing shipped files, run `go run ./cmd/genpayload . payload/files`
