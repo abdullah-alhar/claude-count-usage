@@ -109,6 +109,14 @@ function choppy(buffer, sizes) {
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+// Gzip decoding can take longer than settle() on a busy CI runner, so wait for the result itself.
+const waitForUsage = async (count) => {
+	const deadline = Date.now() + 5000;
+	while (posted.filter(m => m.type === 'claudeUsageTrackerStream').length < count && Date.now() < deadline) {
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+	await settle(); // leave time for an unexpected extra message to show up
+};
 
 (async () => {
 	// Synthetic probe: an unrecognised API path is discoverable without exposing its query or body.
@@ -161,7 +169,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	assert(pageResponse.status === 200, 'the page still gets its response');
 	const pageBytes = new Uint8Array(await pageResponse.arrayBuffer());
 	assert(pageBytes.length === stream.length, 'the page still reads the whole stream, untouched');
-	await settle();
+	await waitForUsage(2);
 
 	assert(posted.some(m => m.type === 'claudeUsageTrackerDiag' && m.stage === 'timeline' && m.status === 200), 'timeline stream is reported to the debug log');
 	const usage = posted.filter(m => m.type === 'claudeUsageTrackerStream');
@@ -209,7 +217,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 	const pageReader = jsonResponse.body.getReader();
 	let readBytes = 0;
 	while (readBytes < jsonFrame.length) readBytes += (await pageReader.read()).value.length;
-	await settle();
+	await waitForUsage(1);
 	const jsonUsage = posted.filter(m => m.type === 'claudeUsageTrackerStream');
 	assert(jsonUsage.length === 1 && jsonUsage[0].streamOrgId === 'org-1', 'Connect JSON reports usage for the request org before the timeline closes');
 	const jsonLimits = bridgeContext.parseSseLimits(jsonUsage[0].messageLimit);
