@@ -42,7 +42,8 @@ jobs:
     environment: release
     env:
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-    runs-on: macos-15
+    # Go cross-compiles every target, so Intel builds the Apple Silicon files too.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
 

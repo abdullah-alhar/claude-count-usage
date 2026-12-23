@@ -1,0 +1,16 @@
+name: macOS Apple Silicon
+
+# Separate from CI and Release: GitHub can run out of these runners, and that must not block a release.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: '["macos-15"]'

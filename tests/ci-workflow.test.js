@@ -24,3 +24,8 @@ test('downloads all Go modules before going offline', () => {
   assert.ok(download < step.indexOf('go test'), 'download must come first');
   assert.match(step, /GOPROXY=https:\S+ go mod download/);
 });
+
+test('CI and Release never wait for Apple Silicon runners', () => {
+  const release = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'release.yml'), 'utf8');
+  for (const text of [yml, release]) assert.doesNotMatch(text, /macos-(?!15-intel\b|arm64\.yml)/);
+});
