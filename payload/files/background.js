@@ -114,7 +114,7 @@ async function checkResetNotifications() {
 	const now = Date.now();
 	let shouldNotify = false;
 
-	for (const [timestampKey, orgId] of entries) {
+	for (const [timestampKey, stored] of entries) {
 		const resetTime = parseInt(timestampKey);
 		if (resetTime > now) continue;
 
@@ -123,6 +123,9 @@ async function checkResetNotifications() {
 			continue;
 		}
 
+		// Entries saved by older versions hold only the org id.
+		const { orgId, limitKey } = typeof stored === 'object' && stored ? stored : { orgId: stored, limitKey: 'session' };
+
 		try {
 			const tabs = await browser.tabs.query({ url: "*://claude.ai/*" });
 			if (tabs.length === 0) {
@@ -130,15 +133,13 @@ async function checkResetNotifications() {
 				continue;
 			}
 
-			const tab = tabs[0];
-			const tabOrgId = await requestActiveOrgId(tab);
-			const api = getStrategy().apiForTab(tab, tabOrgId);
-			const usageData = await api.getUsageData();
-
-			const sessionLimit = usageData.limits.session;
-			if (!sessionLimit || sessionLimit.percentage === 0) {
-				shouldNotify = true;
-			}
+			// Ask about the account and limit that were maxed, whatever the open tab shows.
+			const usageData = await getStrategy().apiForTab(tabs[0], orgId).getUsageData();
+			// A failed or stale reading proves nothing. Retry on the next alarm, for up to 10 minutes.
+			if (usageData.fetchSuccess === false) continue;
+			const limit = usageData.limits[limitKey];
+			if (limit && limit.percentage !== 0 && !(limit.resetsAt > resetTime + 60 * 1000)) continue;
+			shouldNotify = true;
 		} catch (error) {
 			await Log("warn", "Error checking reset status:", error);
 		}
@@ -746,12 +747,13 @@ async function scheduleResetNotifications(orgId, usageData) {
 	for (const limit of maxedLimits) {
 		if (limit.resetsAt <= Date.now()) continue;
 
-		const timestampKey = limit.resetsAt.toString();
+		// parseInt() of this key still yields the reset time.
+		const timestampKey = `${limit.resetsAt}:${orgId}:${limit.key}`;
 
 		if (await scheduledNotifications.has(timestampKey)) continue;
 
 		const expiryTime = limit.resetsAt + (60 * 60 * 1000) - Date.now();
-		await scheduledNotifications.set(timestampKey, orgId, expiryTime);
+		await scheduledNotifications.set(timestampKey, { orgId, limitKey: limit.key }, expiryTime);
 
 		await Log(`Stored pending reset: ${limit.key} for ${new Date(limit.resetsAt).toISOString()}`);
 	}
