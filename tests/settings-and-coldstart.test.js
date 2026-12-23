@@ -91,7 +91,6 @@ function createUsageUISandbox() {
 		requestAnimationFrame: () => {},
 		cancelAnimationFrame: () => {},
 		CONFIG: {
-			ESTIMATED_CAPS: { claude_pro: {}, claude_free: {} },
 			MODELS: [],
 			DEFAULT_MODEL_VERSION_BY_TIER: {},
 			DEFAULT_MODEL_VERSION: 'claude-3-7-sonnet'
@@ -1498,6 +1497,29 @@ console.log('\n=== 22. Usage fetches fail loudly and fall back safely ===');
 			json: async () => ({ account: { memberships: [{ organization: { uuid: 'org', capabilities: [] } }] } })
 		})).getSubscriptionTier() === 'claude_free',
 			'a loaded org with no paid capability is the free plan');
+	}
+
+	// A saved Free plan must not outlive an upgrade; a saved paid plan is kept, even if a recheck fails.
+	{
+		const cache = apiModule.subscriptionTiersCache;
+		const org = (...capabilities) => ({ uuid: 'org', capabilities });
+		let calls = 0, answer = org('claude_pro');
+		const api = new apiModule.ClaudeAPI('org', async () => {
+			calls++;
+			if (!answer) throw new Error('offline');
+			return { ok: true, status: 200, json: async () => ({ account: { memberships: [{ organization: answer }] } }) };
+		});
+		await cache.set('org', org());
+		assert(await api.getSubscriptionTier() === 'claude_pro' && calls === 1, 'a Free plan saved by an older version is rechecked at once');
+		assert(await api.getSubscriptionTier() === 'claude_pro' && calls === 1, 'a saved paid plan is not fetched again');
+		await cache.set('org', { ...org(), checkedAt: Date.now() });
+		assert(await api.getSubscriptionTier() === 'claude_free' && calls === 1, 'a recent Free answer is reused');
+		assert(await api.getSubscriptionTier(true) === 'claude_pro' && calls === 2, 'a forced check sees the upgrade');
+		await cache.set('org', { ...org(), checkedAt: Date.now() - 16 * 60000 });
+		assert(await api.getSubscriptionTier() === 'claude_pro' && calls === 3, 'an old Free answer is rechecked');
+		answer = null;
+		assert(await api.getSubscriptionTier(true) === 'claude_pro', 'a failed recheck keeps the known plan');
+		await cache.clear();
 	}
 
 	// A4: a tier lookup that throws becomes unknown on both the success and failure paths.

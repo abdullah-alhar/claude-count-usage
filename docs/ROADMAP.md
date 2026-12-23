@@ -27,7 +27,6 @@ Only open work. Finished work is in the [changelog](../CHANGELOG.md).
 - The scheduled repair stores the Node.js path, so a Node upgrade can stop it.
 - In-app updates do not update the installer or the repair code.
 - Cowork needs Anthropic's signature, so it does not work in the patched app. The installer still says it can.
-- Token totals are estimates. Claude reports only percentages.
 - The counter and its hover cards are in English only.
 
 ## Cleanup

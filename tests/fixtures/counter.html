@@ -26,7 +26,7 @@ document.documentElement.classList.toggle('light',location.search==='?light');
 const output = document.querySelector('output');
 window.onerror = message => output.textContent = message;
 window.onunhandledrejection = e => output.textContent = String(e.reason);
-const CONFIG = {MODELS:[],ESTIMATED_CAPS:{claude_free:{session:375000}},PEAK_SESSION_MULTIPLIER:1.5}, SIDEBAR_DISPLAY_KEY = 'sidebarDisplay', SELECTORS = {MODEL_SELECTOR:'[data-testid="model-selector-dropdown"]',CHAT_MENU:'[data-testid="chat-title-split"]'};
+const CONFIG = {MODELS:[]}, SIDEBAR_DISPLAY_KEY = 'sidebarDisplay', SELECTORS = {MODEL_SELECTOR:'[data-testid="model-selector-dropdown"]',CHAT_MENU:'[data-testid="chat-title-split"]'};
 const prefs = {}, listeners = [];
 const browser = {
  runtime:{getURL: name=>'../../'+name, getManifest:()=>({version:'2.0.1'}),onMessage:{addListener(){}}},
@@ -54,6 +54,6 @@ async function sendBackgroundMessage({type}) {
 <script src="../../content-components/settings_card.js"></script>
 <script>
 isPeakHours=()=>true;
-usageUI.handleUsageUpdate({subscriptionTier:'claude_free',readingAt:Date.now(),limits:{
+usageUI.handleUsageUpdate({subscriptionTier:'claude_pro',readingAt:Date.now(),limits:{
  session:{percentage:16,resetsAt:Date.now()+288*60000},weekly:{percentage:24,resetsAt:Date.now()+828*60000}}});
 </script></body></html>

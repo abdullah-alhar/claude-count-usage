@@ -23,7 +23,7 @@ Created by [Abdullah Alhar](https://github.com/abdullah-alhar).
 
 ## What it does
 
-**Usage counter** — Session and weekly bars show usage and time until reset. Point at a bar, the Peak badge or a button to see what it means, including estimated tokens and reset times. Open the gear to place the counter in the sidebar, header, or message box, and use the refresh button for a new reading.
+**Usage counter** — Session and weekly bars show usage and time until reset. Point at a bar, the Peak badge or a button to see what it means, including your plan, what is left and reset times. Open the gear to place the counter in the sidebar, header, or message box, and use the refresh button for a new reading.
 
 **Top-bar token stats** — appended below the existing chat heading (the heading itself isn't touched):
 
@@ -97,7 +97,7 @@ It covers the Claude version, patch, file hashes, signature and scheduled repair
 ## Features
 
 - Session (5 hours) and weekly bars, with time left
-- Hover cards with estimated tokens, reset times and what each part means
+- Hover cards with your plan, what is left, reset times and what each part means
 - Peak hours badge, shown in your own time
 - Yellow at 70% and red at 90%
 - Sidebar, header or message box, in light and dark mode
@@ -105,7 +105,7 @@ It covers the Claude version, patch, file hashes, signature and scheduled repair
 - Refresh every 2 minutes and after each reply
 - Update check and one-click update
 
-Token totals are estimates. Claude reports only percentages.
+Limits are shown in percent only, because that is all Claude reports.
 
 ---
 

@@ -228,8 +228,11 @@ button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.u
 })();
 
 // Hover card content. `bar` draws a full-width track with a label under each end.
-// Claude reports percentages only, so token counts come from CONFIG.ESTIMATED_CAPS and say so.
-function usageTip(key, meter, cap) {
+// Claude reports percentages only, so there are no token totals here.
+const PLAN_NAMES = { claude_free: 'Free plan', claude_pro: 'Pro plan', claude_team: 'Team plan',
+	claude_max_5x: 'Max plan', claude_max_20x: 'Max plan' };
+
+function usageTip(key, meter, tier) {
 	const title = key === 'weekly' ? 'Weekly limit, 7 days' : 'Session limit, 5 hours';
 	const lines = [];
 	if (meter.time !== '–') lines.push(`Resets ${meter.reset}, in ${meter.time}`);
@@ -238,18 +241,14 @@ function usageTip(key, meter, cap) {
 	if (meter.percent == null) return { title, lines: ['No reading yet.', ...lines], note: null };
 
 	const percent = Math.round(meter.percent);
-	const count = n => Math.round(n).toLocaleString('en-US');
 	return {
 		title,
-		value: percent + '%',
+		value: percent + '% used',
 		bar: {
 			meter: key, severity: getSeverity(meter.percent), percent: meter.percent,
-			ends: cap > 0 ? [`${count(cap * meter.percent / 100)} used`, `of about ${count(cap)} tokens`]
-				: [`${percent}% used`, `${Math.max(0, 100 - percent)}% left`]
+			ends: [PLAN_NAMES[tier] || '', `${Math.max(0, 100 - percent)}% left`]
 		},
-		lines,
-		note: cap > 0 ? 'Token numbers are estimates. Claude only reports the percentage.'
-			: 'Claude does not report a token total for this limit.'
+		lines
 	};
 }
 
@@ -609,9 +608,7 @@ class UsageChip {
 		const i = FREE_PLAN_WINDOWS.indexOf(kind);
 		const meter = this.meters?.[i];
 		if (!meter) return null;
-		let cap = CONFIG?.ESTIMATED_CAPS?.[this.ui.state.usageData?.subscriptionTier]?.[kind];
-		if (cap && kind === 'session' && isPeakHours()) cap /= CONFIG.PEAK_SESSION_MULTIPLIER;
-		return usageTip(kind, meter, cap);
+		return usageTip(kind, meter, this.ui.state.usageData?.subscriptionTier);
 	}
 
 	showTip() {

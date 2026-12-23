@@ -121,15 +121,7 @@ class UsageSection {
 
 			progressBar.updateProgress(limit.percentage, 100);
 
-			// Override tooltip with estimated token values
-			let cap = CONFIG.ESTIMATED_CAPS?.[usageData.subscriptionTier]?.[limit.key];
-			if (limit.key === 'session' && isPeakHours()) cap = cap / CONFIG.PEAK_SESSION_MULTIPLIER;
-			if (cap) {
-				const used = Math.round((limit.percentage / 100) * cap);
-				progressBar.tooltip.textContent = localize('usage.tooltip_tokens', { used: fmtNum(used), cap: fmtNum(cap), pct: limit.percentage.toFixed(0) });
-			} else {
-				progressBar.tooltip.textContent = localize('usage.tooltip_pct_used', { pct: limit.percentage.toFixed(0) });
-			}
+			progressBar.tooltip.textContent = localize('usage.tooltip_pct_used', { pct: limit.percentage.toFixed(0) });
 
 			if (isFreeWindowWaiting(usageData, limit)) {
 				this.renderWaitingRow(barElements);

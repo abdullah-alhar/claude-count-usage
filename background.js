@@ -417,6 +417,8 @@ async function refreshUsageData(message, sender, orgId) {
 	if (!orgId || !sender?.tab) return { success: false, error: 'No active tab or org' };
 	const api = getStrategy().apiForTab(sender.tab, orgId);
 	try {
+		// Refresh is what people press after changing plan, so read the plan again too.
+		await api.getSubscriptionTier(true);
 		const usageData = await refreshUsage(api, orgId);
 		const isError = (typeof usageData.isLoadError === 'function' && usageData.isLoadError()) ||
 			usageData.loadError === true || usageData.fetchSuccess === false;

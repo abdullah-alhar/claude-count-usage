@@ -266,16 +266,15 @@ test('settings text is derived from SEVERITY_THRESHOLDS and matches reference/se
   assert.ok(!refSettings.includes('Warn at 80% and 95%'));
 });
 
-test('hover card shows used and total tokens, and says when no total is known', () => {
+test('hover card shows the plan and what is left, and never a token total', () => {
   const meter = { percent: 16, time: '4h 48m', reset: '12:30 AM', retained: 'Last known · Fri 07:39 PM' };
-  const known = usageTip('session', meter, 250000);
-  assert.deepEqual(known.bar.ends, ['40,000 used', 'of about 250,000 tokens']);
-  assert.deepEqual(known.lines, ['Resets 12:30 AM, in 4h 48m', meter.retained]);
-  assert.match(known.note, /estimates/);
-  const unknown = usageTip('weekly', { ...meter, percent: 24 }, undefined);
-  assert.deepEqual(unknown.bar.ends, ['24% used', '76% left']);
-  assert.match(unknown.note, /does not report a token total/);
-  assert.equal(usageTip('session', { percent: null, time: '—', reset: '—' }, 250000).bar, undefined);
+  const pro = usageTip('session', meter, 'claude_pro');
+  assert.equal(pro.value, '16% used');
+  assert.deepEqual(pro.bar.ends, ['Pro plan', '84% left']);
+  assert.deepEqual(pro.lines, ['Resets 12:30 AM, in 4h 48m', meter.retained]);
+  assert.deepEqual(usageTip('weekly', meter, 'unknown').bar.ends, ['', '84% left']);
+  assert.ok(!/token/i.test(JSON.stringify(pro)));
+  assert.equal(usageTip('session', { percent: null, time: '—', reset: '—' }, 'claude_pro').bar, undefined);
 });
 
 test('peak hover card counts down to 11:00 Pacific in winter and summer', () => {
