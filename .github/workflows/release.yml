@@ -68,7 +68,8 @@ jobs:
             echo "::error::Mac tests failed, so nothing was published."
             exit 1
           fi
-          os=$(sed -nE 's/^success .*\((macos-[a-z0-9-]+)\)$/\1/p' <<< "$jobs" | head -n 1)
+          # sed stops by itself: piping into head can fail at random with a broken pipe.
+          os=$(sed -nE '/^success .*\((macos-[a-z0-9-]+)\)$/{s//\1/p;q;}' <<< "$jobs")
           if [[ -z "$os" ]]; then
             echo "::error::GitHub had no free Mac. Nothing was published. Press Re-run failed jobs later."
             exit 1

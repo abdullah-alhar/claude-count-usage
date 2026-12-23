@@ -1,7 +1,7 @@
 # fix/ci-macos-runners
 
 ## Branch
-`fix/ci-macos-runners`, PR #14. The newest commit is not pushed.
+`fix/ci-macos-runners`, PR #14. 
 
 ## Summary
 CI #41 failed because GitHub never gave the job an Intel Mac ("not acquired by Runner"). The Apple Silicon Mac failed the same way earlier that day. No test failed.
@@ -11,6 +11,7 @@ CI #41 failed because GitHub never gave the job an Intel Mac ("not acquired by R
 - A failed Mac test stops the release. A missing Mac stops it only if both are missing.
 - The signing key is no longer used on the machine that runs the build.
 - `tests/ci-workflow.test.js` now runs in `npm test`.
+- The first Mac run on GitHub found a random failure (broken pipe) in the step that picks a Mac. Fixed.
 
 ## Files changed
 `.github/workflows/ci.yml`, `macos.yml` (was `macos-arm64.yml`), `release.yml`, `tests/ci-workflow.test.js`, `package.json`, `docs/RELEASING.md`.
