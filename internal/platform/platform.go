@@ -2,6 +2,7 @@ package platform
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -213,6 +214,10 @@ func WaitForClaudeToExit(timeoutMs int, platform string, run Runner, now func() 
 	return !IsClaudeRunning(platform, run, false, nil)
 }
 
+// Claude Code is also claude.exe on Windows, so never kill by image name. Only the
+// desktop app has resources\app.asar beside its executable.
+const winCloseClaude = "Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-Path -LiteralPath (Join-Path (Split-Path $_.Path) 'resources\\app.asar')) } | Stop-Process -Force"
+
 // CloseRunningClaude mirrors the non-heal installer behavior. Never call in heal mode.
 func CloseRunningClaude(platform string, run Runner, execRun Runner, sleep func(time.Duration)) {
 	if platform == "" {
@@ -226,7 +231,7 @@ func CloseRunningClaude(platform string, run Runner, execRun Runner, sleep func(
 	}
 	switch platform {
 	case "win32":
-		execRun.Run("taskkill", []string{"/f", "/im", "Claude.exe"}, nil)
+		execRun.Run("powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", winCloseClaude}, nil)
 		sleep(800 * time.Millisecond)
 	case "darwin":
 		execRun.Run("pkill", []string{"-x", "Claude"}, nil)
@@ -290,6 +295,19 @@ func HTTPGet(client *http.Client, rawURL string, maxRedirects int, maxBytes int6
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
+	resp, err := openDownload(context.Background(), client, rawURL, maxRedirects)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if maxBytes > 0 {
+		return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// openDownload follows checked redirects and returns the final 200 response.
+func openDownload(ctx context.Context, client *http.Client, rawURL string, maxRedirects int) (*http.Response, error) {
 	current := rawURL
 	redirects := 0
 	for {
@@ -297,7 +315,7 @@ func HTTPGet(client *http.Client, rawURL string, maxRedirects int, maxBytes int6
 		if err != nil {
 			return nil, err
 		}
-		req, _ := http.NewRequest(http.MethodGet, u.String(), nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		req.Header.Set("User-Agent", "ClaudeCountUsage-Installer")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -322,11 +340,7 @@ func HTTPGet(client *http.Client, rawURL string, maxRedirects int, maxBytes int6
 			resp.Body.Close()
 			return nil, fmt.Errorf("Installer download failed with HTTP %d", resp.StatusCode)
 		}
-		defer resp.Body.Close()
-		if maxBytes > 0 {
-			return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
-		}
-		return io.ReadAll(resp.Body)
+		return resp, nil
 	}
 }
 
@@ -338,10 +352,29 @@ func HTTPGetText(client *http.Client, rawURL string) (string, error) {
 
 // DownloadFile mirrors downloadFile(url, dest, onProgress).
 func DownloadFile(client *http.Client, rawURL, dest string, onProgress func(float64)) error {
-	data, err := HTTPGet(client, rawURL, 5, 0)
-	if err != nil {
+	// Claude is hundreds of megabytes, so there is no limit on the total time,
+	// only on silence. This matches the Node installer's socket timeout.
+	var streaming http.Client
+	if client != nil {
+		streaming = *client
+	}
+	streaming.Timeout = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	idle := time.AfterFunc(downloadIdleTimeout, cancel)
+	defer idle.Stop()
+	timedOut := func(err error) error {
+		if ctx.Err() != nil {
+			return errors.New("Installer download timed out")
+		}
 		return err
 	}
+
+	resp, err := openDownload(ctx, &streaming, rawURL, 5)
+	if err != nil {
+		return timedOut(err)
+	}
+	defer resp.Body.Close()
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -351,14 +384,39 @@ func DownloadFile(client *http.Client, rawURL, dest string, onProgress func(floa
 	}
 	defer os.RemoveAll(work)
 	incoming := filepath.Join(work, "package")
-	if err := os.WriteFile(incoming, data, 0o600); err != nil {
+	out, err := os.OpenFile(incoming, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
 	}
-	if onProgress != nil {
-		onProgress(1)
+	defer out.Close()
+	var received int64
+	buffer := make([]byte, 256*1024)
+	for {
+		n, readErr := resp.Body.Read(buffer)
+		if n > 0 {
+			idle.Reset(downloadIdleTimeout)
+			if _, err := out.Write(buffer[:n]); err != nil {
+				return err
+			}
+			received += int64(n)
+			if onProgress != nil && resp.ContentLength > 0 {
+				onProgress(float64(received) / float64(resp.ContentLength))
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return timedOut(readErr)
+		}
+	}
+	if err := out.Close(); err != nil {
+		return err
 	}
 	return os.Rename(incoming, dest)
 }
+
+var downloadIdleTimeout = 30 * time.Second
 
 // InstallerCache creates the cache directory with restrictive permissions.
 func InstallerCache(root string, platform string, run Runner) (string, error) {
