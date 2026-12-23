@@ -33,36 +33,58 @@ jobs:
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp | node scripts/release-plan.js)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  release:
-    needs: [checks, plan]
+  # Either Mac can build everything. Two are asked for because GitHub sometimes has none free.
+  mac:
+    needs: plan
     if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: '["macos-15-intel", "macos-15"]'
+      package: true
+
+  release:
+    needs: [checks, plan, mac]
+    # Runs even if a Mac was missing. The first step decides whether that is safe.
+    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.plan.outputs.tag != '' }}
     concurrency: ccu-publish
     permissions:
       contents: write
+      actions: read
     environment: release
     env:
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-    # Go cross-compiles every target, so Intel builds the Apple Silicon files too.
-    runs-on: macos-15-intel
+    runs-on: ubuntu-latest
     steps:
+      - name: Choose a Mac that passed
+        id: mac
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name | startswith("mac / ")) | "\(.conclusion) \([.steps[]? | select(.conclusion == "failure")] | length) \(.name)"')
+          echo "$jobs"
+          # A failed step is a real test failure. No failed step means GitHub had no Mac for that job.
+          if awk '$2 > 0 { bad = 1 } END { exit !bad }' <<< "$jobs"; then
+            echo "::error::Mac tests failed, so nothing was published."
+            exit 1
+          fi
+          os=$(sed -nE 's/^success .*\((macos-[a-z0-9-]+)\)$/\1/p' <<< "$jobs" | head -n 1)
+          if [[ -z "$os" ]]; then
+            echo "::error::GitHub had no free Mac. Nothing was published. Press Re-run failed jobs later."
+            exit 1
+          fi
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
 
-      - uses: actions/setup-go@v7
+      - uses: actions/download-artifact@v8
         with:
-          go-version: '1.25.x'
-          cache: false
-
-      - name: Build standalone Go CLI and native installer downloads
-        run: bash scripts/build-native-installers.sh
-
-      - name: Build update and graphical migration installers
-        run: |
-          node scripts/build-package.js
-          bash scripts/build-migration-installers.sh
+          name: release-${{ steps.mac.outputs.os }}
+          path: dist
 
       - name: Sign update package
         env:

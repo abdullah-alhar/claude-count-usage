@@ -11,7 +11,9 @@
    ```
 
 2. Add the version to `CHANGELOG.md`. Merge after the pull request checks pass.
-3. Create the tag yourself. The `v*` tag rule blocks the workflow from doing it, so runs on `main` fail with HTTP 422 until the tag exists.
+3. Merge. If the version on `main` is not released yet, the Release workflow tests, builds, signs, tags and publishes it as the latest version. If it is already released, nothing is published.
+
+   This needs the "Release tags" rule to allow new tags (GitHub: Settings, Rules, Rulesets, "Release tags", untick "Restrict creations"). Moving and deleting tags stays blocked. While creations are restricted, the run stops with HTTP 422 and an admin must push the tag:
 
    ```sh
    git fetch origin
@@ -19,9 +21,11 @@
    git push origin vX.Y.Z
    ```
 
-The tag starts the Release workflow. It runs the tests, builds and signs the packages, checks the uploaded files and publishes. To resume a draft, rerun the workflow of that tag. If the tag points to another commit, the workflow stops.
+The app has to be built on a Mac, so the workflow asks for an Intel and an Apple Silicon one and uses whichever GitHub provides. If a Mac test fails, nothing is published. If GitHub has no Mac at all, nothing is published either: press "Re-run failed jobs" later. A run can show red because one Mac was missing and still publish.
 
-## Before you tag
+To resume a draft, rerun the workflow. If the tag points to another commit, the workflow stops.
+
+## Before you merge a new version
 
 Test install, launch, update, repair and uninstall on spare machines, not on the Claude you use. `scripts/verify-mac.sh` checks a patched Mac app.
 

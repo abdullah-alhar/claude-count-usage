@@ -1,35 +1,34 @@
 # fix/ci-macos-runners
 
 ## Branch
-`fix/ci-macos-runners`, from `origin/main`.
+`fix/ci-macos-runners`, PR #14. The newest commit is not pushed.
 
 ## Summary
-GitHub often has no free Apple Silicon (`macos-15`) runner and gives up after 15 minutes. In recent runs, Apple Silicon jobs got no machine 9 times out of 32. Intel jobs got one 22 times out of 22.
+CI #41 failed because GitHub never gave the job an Intel Mac ("not acquired by Runner"). The Apple Silicon Mac failed the same way earlier that day. No test failed.
 
-- CI and Release no longer use Apple Silicon runners. The release build and its CI check now run on `macos-15-intel`. Go cross-compiles, so the Apple Silicon downloads are still built.
-- Apple Silicon tests moved to a separate workflow, `macos-arm64.yml`. It runs every Monday and from the "Run workflow" button, and cannot block a release.
-- A test fails if CI or Release uses an Apple Silicon runner again.
+- CI needs only Linux and Windows now. Mac tests moved to a separate "macOS" workflow, on Intel and Apple Silicon.
+- Release asks for both Macs. Each one tests and builds. Linux then signs and publishes the files from a Mac that passed.
+- A failed Mac test stops the release. A missing Mac stops it only if both are missing.
+- The signing key is no longer used on the machine that runs the build.
+- `tests/ci-workflow.test.js` now runs in `npm test`.
 
 ## Files changed
-`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/workflows/macos-arm64.yml` (new), `tests/ci-workflow.test.js`, this report.
+`.github/workflows/ci.yml`, `macos.yml` (was `macos-arm64.yml`), `release.yml`, `tests/ci-workflow.test.js`, `package.json`, `docs/RELEASING.md`.
 
 ## How verified
-- All 20 files from `npm test`, `tests/ci-workflow.test.js`, all Go and parity tests, and `node --check` passed on an Apple Silicon Mac.
-- The full release build, without signing and publishing, passed in a temporary copy on the same Mac.
-- All three workflow files parse as YAML.
+- 21 of 21 JavaScript test files, all Go tests and `node --check` passed.
+- A test runs the "choose a Mac" script with four cases: both passed, one missing, one failed, both missing.
+- A full release build in a temporary copy on an Apple Silicon Mac made every file. `verify-release.js` then stopped at the signature, because the trial used a fake one.
 
 ## Not verified
-The signing and publish steps on an Intel runner. The new workflow, which GitHub can only start once it is on `main`.
+The new workflows have not run on GitHub. Signing, artifact upload and publishing were not tested.
 
 ## Risks
-- Pull requests and releases are no longer tested on Apple Silicon automatically. Run "macOS Apple Silicon" by hand before a release.
-- That workflow can still go red when GitHub has no free machine.
+- When a Mac is missing, the macOS or Release run can still show red, even if the release was published.
+- With no Mac at all, a release waits until someone presses "Re-run failed jobs".
 
 ## Noticed but not touched
-- `tests/ci-workflow.test.js` is not part of `npm test`, so CI does not run it.
-- The Release workflow still cannot create `v2.0.2` (HTTP 422, "Release tags" ruleset).
+The "Release tags" rule blocks the workflow from creating a tag (HTTP 422). It is a GitHub setting, so the owner has to approve the change. Until then, no release is automatic.
 
 ## Suggested next step
-Merge, then create the tag as an admin. This publishes v2.0.2:
-
-    git fetch origin && git tag v2.0.2 origin/main && git push origin v2.0.2
+Push, check that CI is green, allow new tags in that rule, and merge.
