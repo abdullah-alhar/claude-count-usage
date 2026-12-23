@@ -4,31 +4,31 @@
 #  Claude Count Usage — Mac Desktop UNINSTALLER
 #  Created by Abdullah Alhar
 #
-#  Performs a COMPLETE uninstall: deletes the Claude Desktop app
-#  entirely, rather than restoring the patched app.asar in place
-#  (that relied on a backup made on first patch, which goes stale
-#  the moment Claude Desktop auto-updates).
+#  Removes the tracker and puts a verified official Claude Desktop in
+#  place of the patched app. Chats, settings and login data are kept.
 #
 #  Uses desktop-injector.js's locateClaude() — the SAME lookup the
 #  installer already relies on — so it finds Claude wherever it
 #  actually lives instead of guessing a fixed path.
 #
-#  After this runs, download a fresh copy of Claude Desktop from
-#  https://claude.ai/download if you want to keep using it without
-#  this extension.
 # =============================================================
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/ccu-installer.zip"
-EXPECTED_SHA256="2d3afceda475264e38dc68e5d747f8021a0fbb22308fb9187a74bd0f36ac57c9"
+GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/releases/download/v0.0.0/ccu-installer.zip"
+EXPECTED_SHA256="UNPINNED"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
 log()  { echo -e "${GREEN}✅  $1${NC}"; }
 warn() { echo -e "${YELLOW}⚠️   $1${NC}"; }
 info() { echo -e "${BLUE}ℹ️   $1${NC}"; }
 fail() { echo -e "${RED}❌  $1${NC}"; echo ""; echo "Press Enter to close."; read; exit 1; }
+
+# The repository copy is a template; scripts/build-package.js pins the release version and hash.
+if [ "$EXPECTED_SHA256" = "UNPINNED" ]; then
+  fail "This is the source copy of the script. Download it from https://github.com/abdullah-alhar/claude-count-usage/releases/latest"
+fi
 
 IS_TEMP_SOURCE=0
 TMP_DOWNLOAD=""

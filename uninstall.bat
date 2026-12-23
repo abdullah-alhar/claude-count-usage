@@ -6,25 +6,28 @@ title Claude Count Usage Uninstaller
 ::  Claude Count Usage - Windows Desktop UNINSTALLER
 ::  Created by Abdullah Alhar
 ::
-::  Performs a COMPLETE uninstall: deletes the Claude Desktop app
-::  entirely, rather than restoring the patched app.asar in place
-::  (that relied on a backup made on first patch, which goes stale
-::  the moment Claude Desktop auto-updates).
+::  Removes the tracker and puts a verified official Claude Desktop in
+::  place of the patched app. Chats, settings and login data are kept.
 ::
 ::  Uses desktop-injector.js's locateClaude() - the SAME lookup the
 ::  installer already relies on - so it finds Claude wherever it
 ::  actually lives (portable copy, Programs, AppData, MSIX, etc.)
 ::  instead of guessing a single fixed path.
 ::
-::  After this runs, download a fresh copy of Claude Desktop from
-::  https://claude.ai/download if you want to keep using it without
-::  this extension.
 :: =============================================================
 
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
-set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/ccu-installer.zip"
-set "EXPECTED_SHA256=2d3afceda475264e38dc68e5d747f8021a0fbb22308fb9187a74bd0f36ac57c9"
+set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/releases/download/v0.0.0/ccu-installer.zip"
+set "EXPECTED_SHA256=UNPINNED"
+
+:: The repository copy is a template; scripts/build-package.js pins the release version and hash.
+if "%EXPECTED_SHA256%"=="UNPINNED" (
+    echo [ERROR] This is the source copy of the script.
+    echo         Download it from https://github.com/abdullah-alhar/claude-count-usage/releases/latest
+    pause
+    exit /b 1
+)
 set "IS_TEMP_SOURCE=0"
 set "EXT_DIR=%SCRIPT_DIR%"
 

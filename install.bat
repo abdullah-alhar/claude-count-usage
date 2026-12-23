@@ -12,8 +12,16 @@ title Claude Count Usage Installer
 ::    and directly patches official Claude Desktop.
 :: =============================================================
 
-set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/ccu-installer.zip"
-set "EXPECTED_SHA256=2d3afceda475264e38dc68e5d747f8021a0fbb22308fb9187a74bd0f36ac57c9"
+set "GITHUB_ZIP=https://github.com/abdullah-alhar/claude-count-usage/releases/download/v0.0.0/ccu-installer.zip"
+set "EXPECTED_SHA256=UNPINNED"
+
+:: The repository copy is a template; scripts/build-package.js pins the release version and hash.
+if "%EXPECTED_SHA256%"=="UNPINNED" (
+    echo [ERROR] This is the source copy of the script.
+    echo         Download it from https://github.com/abdullah-alhar/claude-count-usage/releases/latest
+    pause
+    exit /b 1
+)
 
 cls
 echo.
@@ -92,12 +100,11 @@ echo [OK] Extension ready
 :: ── 4. Close Claude & Run Injector ───────────────────────────
 echo.
 echo [Closing] Closing Claude Desktop to release file locks...
-taskkill /f /im Claude.exe >nul 2>&1
+:: Claude Code is also claude.exe, so only close processes that have resources\app.asar beside them.
+powershell -NoProfile -Command "Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-Path -LiteralPath (Join-Path (Split-Path $_.Path) 'resources\app.asar')) } | Stop-Process -Force" >nul 2>&1
 timeout /t 1 /nobreak >nul 2>&1 || ping -n 2 127.0.0.1 >nul
 
-:: Clear any stale/corrupted packages and leftover temp files from earlier runs
-del /f /q "%TEMP%\Claude-*.msix" >nul 2>&1
-del /f /q "%TEMP%\Claude-*.zip" >nul 2>&1
+:: Clear leftover partial archives from earlier runs
 del /f /q "%LOCALAPPDATA%\ClaudeDesktopInjector\Claude\app\resources\app.asar.tmp-*" >nul 2>&1
 del /f /q "%LOCALAPPDATA%\ClaudeDesktopInjector\Claude\resources\app.asar.tmp-*" >nul 2>&1
 del /f /q "%LOCALAPPDATA%\Programs\Claude\resources\app.asar.tmp-*" >nul 2>&1

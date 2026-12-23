@@ -12,8 +12,8 @@
 
 set -e
 
-GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/releases/download/v2.0.1/ccu-installer.zip"
-EXPECTED_SHA256="2d3afceda475264e38dc68e5d747f8021a0fbb22308fb9187a74bd0f36ac57c9"
+GITHUB_ZIP="https://github.com/abdullah-alhar/claude-count-usage/releases/download/v0.0.0/ccu-installer.zip"
+EXPECTED_SHA256="UNPINNED"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
 log()  { echo -e "${GREEN}✅  $1${NC}"; }
@@ -26,6 +26,11 @@ pause() {
   fi
 }
 fail() { echo -e "${RED}❌  $1${NC}"; pause; exit 1; }
+
+# The repository copy is a template; scripts/build-package.js pins the release version and hash.
+if [ "$EXPECTED_SHA256" = "UNPINNED" ]; then
+  fail "This is the source copy of the script. Download it from https://github.com/abdullah-alhar/claude-count-usage/releases/latest"
+fi
 
 if [ -t 1 ] && [ -n "${TERM:-}" ]; then clear || true; fi
 echo ""

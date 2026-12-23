@@ -32,7 +32,7 @@ test('installer discards a corrupted download before extraction', t => {
     const download = '(New-Object System.Net.WebClient).DownloadFile($env:GITHUB_ZIP, $env:ZIP_PATH)';
     assert.ok(script.includes(download));
     fs.writeFileSync(path.join(dir, 'install.bat'), script.replace(download,
-      "[IO.File]::WriteAllText($env:ZIP_PATH, 'damaged')"));
+      "[IO.File]::WriteAllText($env:ZIP_PATH, 'damaged')").replace('EXPECTED_SHA256=UNPINNED', 'EXPECTED_SHA256=' + '0'.repeat(64)));
     const result = spawnSync('cmd.exe', ['/d', '/c', 'install.bat'], { cwd: dir, encoding: 'utf8',
       env: { ...process.env, HOME: home, USERPROFILE: home, TEMP: tmp, TMP: tmp } });
     assert.equal(result.status, 1);
@@ -46,7 +46,8 @@ test('installer discards a corrupted download before extraction', t => {
     fs.mkdirSync(folder, { mode: 0o700 });
     env['XDG_' + key] = folder;
   }
-  fs.copyFileSync('install.command', path.join(home, 'install.command'));
+  fs.writeFileSync(path.join(home, 'install.command'), fs.readFileSync('install.command', 'utf8')
+    .replace('EXPECTED_SHA256="UNPINNED"', `EXPECTED_SHA256="${'0'.repeat(64)}"`));
   // Record the actual destination before the installer's EXIT trap removes it.
   fs.writeFileSync(path.join(home, 'curl'), `#!/bin/sh
 for last do :; done
@@ -214,6 +215,20 @@ test('uninstall cancellation preserves every listed target', async t => {
   await injector.cmdDelete({ locate: () => ({ platform: 'darwin', appPath: 'fixture.app' }),
     patched: () => true, remove: target => removed.push(target) });
   assert.deepEqual(removed, []);
+});
+
+test('uninstall restores official Claude before removing anything', async t => {
+  t.mock.method(console, 'log', () => {});
+  const removed = [];
+  const options = { locate: () => ({ platform: 'darwin', appPath: 'fixture.app' }),
+    patched: () => true, ask: async () => true, remove: target => removed.push(target) };
+  await assert.rejects(injector.cmdDelete({ ...options, restore: async () => { throw new Error('offline'); } }), /offline/);
+  assert.deepEqual(removed, []);
+  const restored = [];
+  await injector.cmdDelete({ ...options, restore: async appPath => restored.push(appPath) });
+  assert.deepEqual(restored, ['fixture.app']);
+  // The app is swapped by restore; only the tracker folder is deleted.
+  assert.deepEqual(removed, [updater.ccuRoot()]);
 });
 
 test('both manifests limit web resources to Claude', () => {
