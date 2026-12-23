@@ -27,9 +27,14 @@ pause() {
 }
 fail() { echo -e "${RED}❌  $1${NC}"; pause; exit 1; }
 
-# The repository copy is a template; scripts/build-package.js pins the release version and hash.
+# scripts/build-package.js pins the release version and hash. The repository copy has neither,
+# so it uses the files in its own folder.
+LOCAL_SOURCE=""
 if [ "$EXPECTED_SHA256" = "UNPINNED" ]; then
-  fail "This is the source copy of the script. Download it from https://github.com/abdullah-alhar/claude-count-usage/releases/latest"
+  LOCAL_SOURCE="$(cd "$(dirname "$0")" && pwd)"
+  if [ ! -f "$LOCAL_SOURCE/scripts/build-package.js" ]; then
+    fail "This script needs the rest of the project folder. Download the installer from https://github.com/abdullah-alhar/claude-count-usage/releases/latest"
+  fi
 fi
 
 if [ -t 1 ] && [ -n "${TERM:-}" ]; then clear || true; fi
@@ -64,16 +69,21 @@ log "Node.js $(node -v) found"
 
 # ── 2. Download Extension Files ────────────────────────────────
 
-info "Fetching extension files from GitHub..."
+if [ -n "$LOCAL_SOURCE" ]; then info "Using the files in $LOCAL_SOURCE"; else info "Fetching extension files from GitHub..."; fi
 TMP_DOWNLOAD="$(mktemp -d "${TMPDIR:-/tmp}/ccu-dl.XXXXXX")" || fail "Could not create a temporary download folder."
 trap 'rm -rf -- "$TMP_DOWNLOAD"' EXIT
 ZIP_PATH="$TMP_DOWNLOAD/repo.zip"
 
-curl --proto "=https" --proto-redir "=https" -fsSL "$GITHUB_ZIP" -o "$ZIP_PATH" || fail "Failed to download extension files from GitHub ($GITHUB_ZIP)."
-actual_hash=$(shasum -a 256 < "$ZIP_PATH") || fail "Could not compute installer SHA-256."
-if [ "${actual_hash%% *}" != "$EXPECTED_SHA256" ]; then
-  rm -f -- "$ZIP_PATH"
-  fail "Installer SHA-256 mismatch. Download discarded."
+if [ -n "$LOCAL_SOURCE" ]; then
+  node "$LOCAL_SOURCE/scripts/build-package.js" >/dev/null || fail "Could not package the files in $LOCAL_SOURCE."
+  cp "$LOCAL_SOURCE/dist/ccu-installer.zip" "$ZIP_PATH"
+else
+  curl --proto "=https" --proto-redir "=https" -fsSL "$GITHUB_ZIP" -o "$ZIP_PATH" || fail "Failed to download extension files from GitHub ($GITHUB_ZIP)."
+  actual_hash=$(shasum -a 256 < "$ZIP_PATH") || fail "Could not compute installer SHA-256."
+  if [ "${actual_hash%% *}" != "$EXPECTED_SHA256" ]; then
+    rm -f -- "$ZIP_PATH"
+    fail "Installer SHA-256 mismatch. Download discarded."
+  fi
 fi
 unzip -q "$ZIP_PATH" -d "$TMP_DOWNLOAD" || fail "Failed to unpack extension archive."
 
@@ -81,7 +91,7 @@ EXT_DIR="$TMP_DOWNLOAD/payload"
 if [ ! -f "$EXT_DIR/manifest_electron.json" ] || [ ! -f "$EXT_DIR/desktop-injector.js" ] || [ ! -f "$EXT_DIR/wrapper-runtime.js" ] || [ ! -f "$EXT_DIR/ccu-update.js" ]; then
   fail "Archive did not contain expected extension files."
 fi
-log "Downloaded extension files from GitHub"
+log "Extension files ready"
 
 # ── 3. Build dataclasses and configure manifest ───────────────
 

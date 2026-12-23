@@ -68,6 +68,39 @@ printf damaged > "$last"
   assert.deepEqual(fs.readdirSync(dir), ['home']);
 });
 
+test('repo copies of the Mac scripts use their own folder, and nothing is downloaded',
+  { skip: process.platform === 'win32' }, t => {
+  const dir = fs.realpathSync(tempDir(t));
+  const repo = path.join(dir, 'my project');
+  const bin = path.join(dir, 'bin');
+  for (const folder of [repo, bin, path.join(dir, 'tmp')]) fs.mkdirSync(folder);
+  for (const file of spawnSync('git', ['ls-files', '-z', '--', '.', ':!payload'], { encoding: 'utf8' }).stdout.split('\0').filter(Boolean)) {
+    if (!fs.existsSync(file)) continue;
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.copyFileSync(file, path.join(repo, file));
+  }
+  // The stand-in injector only records its arguments. Failing keeps the script from restarting Claude.
+  fs.writeFileSync(path.join(repo, 'desktop-injector.js'),
+    "require('fs').appendFileSync(process.env.HOME + '/calls', process.argv[2] + ' ' + require('fs').existsSync(__dirname + '/background.js') + '\\n'); process.exit(1);");
+  for (const name of ['curl', 'pkill', 'open', 'clear']) {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho ${name} >> "$HOME/commands"\n`, { mode: 0o755 });
+  }
+  const env = { HOME: dir, TMPDIR: path.join(dir, 'tmp'), PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(':') };
+  for (const script of ['install.command', 'uninstall.command']) {
+    const result = spawnSync('/bin/bash', [path.join(repo, script)], { cwd: dir, env, encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /Using the files in .*my project/);
+  }
+  assert.equal(fs.readFileSync(path.join(dir, 'calls'), 'utf8'), 'install true\ndelete true\n');
+  const commands = fs.existsSync(path.join(dir, 'commands')) ? fs.readFileSync(path.join(dir, 'commands'), 'utf8') : '';
+  assert.doesNotMatch(commands, /curl|pkill|open/);
+
+  fs.copyFileSync('install.command', path.join(dir, 'install.command'));
+  const alone = spawnSync('/bin/bash', [path.join(dir, 'install.command')], { cwd: dir, env, encoding: 'utf8' });
+  assert.equal(alone.status, 1);
+  assert.match(alone.stdout, /needs the rest of the project folder/);
+});
+
 test('unsigned, incorrectly signed and unpinned updates preserve the installation', async t => {
   const root = tempDir(t);
   const zipPath = path.join(root, 'update.zip');

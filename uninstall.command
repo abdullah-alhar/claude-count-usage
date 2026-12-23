@@ -25,9 +25,14 @@ warn() { echo -e "${YELLOW}⚠️   $1${NC}"; }
 info() { echo -e "${BLUE}ℹ️   $1${NC}"; }
 fail() { echo -e "${RED}❌  $1${NC}"; echo ""; echo "Press Enter to close."; read; exit 1; }
 
-# The repository copy is a template; scripts/build-package.js pins the release version and hash.
+# scripts/build-package.js pins the release version and hash. The repository copy has neither,
+# so it uses the files in its own folder.
+LOCAL_SOURCE=""
 if [ "$EXPECTED_SHA256" = "UNPINNED" ]; then
-  fail "This is the source copy of the script. Download it from https://github.com/abdullah-alhar/claude-count-usage/releases/latest"
+  LOCAL_SOURCE="$(cd "$(dirname "$0")" && pwd)"
+  if [ ! -f "$LOCAL_SOURCE/scripts/build-package.js" ]; then
+    fail "This script needs the rest of the project folder. Download the installer from https://github.com/abdullah-alhar/claude-count-usage/releases/latest"
+  fi
 fi
 
 IS_TEMP_SOURCE=0
@@ -56,16 +61,21 @@ if ! command -v node >/dev/null 2>&1; then
   fail "Node.js is required to locate Claude Desktop.\nInstall it from https://nodejs.org and run this again."
 fi
 
-# ── Get desktop-injector.js (always fetch the latest from GitHub) ──
-info "Fetching latest uninstaller files from GitHub..."
+# ── Get desktop-injector.js ────────────────────────────────
+if [ -n "$LOCAL_SOURCE" ]; then info "Using the files in $LOCAL_SOURCE"; else info "Fetching latest uninstaller files from GitHub..."; fi
 TMP_DOWNLOAD="$(mktemp -d /tmp/ccu-uninstall-XXXXXX)"
 IS_TEMP_SOURCE=1
 ZIP_PATH="$TMP_DOWNLOAD/repo.zip"
-curl --proto "=https" --proto-redir "=https" -fsSL "$GITHUB_ZIP" -o "$ZIP_PATH" || fail "Failed to download uninstaller files from GitHub."
-actual_hash=$(shasum -a 256 < "$ZIP_PATH") || fail "Could not compute installer SHA-256."
-if [ "${actual_hash%% *}" != "$EXPECTED_SHA256" ]; then
-  rm -f -- "$ZIP_PATH"
-  fail "Installer SHA-256 mismatch. Download discarded."
+if [ -n "$LOCAL_SOURCE" ]; then
+  node "$LOCAL_SOURCE/scripts/build-package.js" >/dev/null || fail "Could not package the files in $LOCAL_SOURCE."
+  cp "$LOCAL_SOURCE/dist/ccu-installer.zip" "$ZIP_PATH"
+else
+  curl --proto "=https" --proto-redir "=https" -fsSL "$GITHUB_ZIP" -o "$ZIP_PATH" || fail "Failed to download uninstaller files from GitHub."
+  actual_hash=$(shasum -a 256 < "$ZIP_PATH") || fail "Could not compute installer SHA-256."
+  if [ "${actual_hash%% *}" != "$EXPECTED_SHA256" ]; then
+    rm -f -- "$ZIP_PATH"
+    fail "Installer SHA-256 mismatch. Download discarded."
+  fi
 fi
 unzip -q "$ZIP_PATH" -d "$TMP_DOWNLOAD" || fail "Failed to unpack archive."
 EXT_DIR="$TMP_DOWNLOAD/payload"
