@@ -1,7 +1,7 @@
 # fix/ci-flaky-release
 
 ## Branch
-`fix/ci-flaky-release`, from `origin/main` (d562f26). Not pushed.
+`fix/ci-flaky-release`, from `origin/main` (d562f26).
 
 ## Summary
 Recent Release runs on `main` failed for three different reasons:
