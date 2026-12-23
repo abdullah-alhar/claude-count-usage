@@ -204,7 +204,7 @@ async function loadIntoSession(sess) {
       return;
     } catch (error) {
       console.error('[CCU] Failed to load tracker', redact(error));
-      startupLog('extension load failed', String(error?.message || error));
+      startupLog('extension load failed', error);
     }
   }
 }
@@ -453,7 +453,7 @@ function watchClaudeLoad(contents, firstUrl) {
     } catch {}
   });
   contents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
-    if (isMainFrame) startupLog('claude.ai load failed', code + ' ' + desc + ' ' + short(url));
+    if (isMainFrame) startupLog('claude.ai load failed', code + ' ' + desc);
   });
 }
 

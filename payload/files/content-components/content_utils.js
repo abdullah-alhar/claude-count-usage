@@ -173,7 +173,7 @@ function writeTrackerLog(level, sender, args) {
 	const message = args.join(' ').slice(0, 2000);
 
 	// Buffer + debounced flush — no awaited storage I/O in the caller's path.
-	pendingLogEntries.push({ safeFormat: 1, timestamp, sender, level, message });
+	pendingLogEntries.push({ safeFormat: 1, timestamp, sender, level, message, parts: args });
 	if (pendingLogEntries.length > 1000) pendingLogEntries.shift();
 	scheduleLogFlush();
 }

@@ -166,7 +166,8 @@ function appendLogEntries(entries) {
 	if (!Array.isArray(entries) || entries.length === 0) return;
 	for (const entry of entries.slice(-1000)) {
 		pendingLogEntries.push({ safeFormat: 1, timestamp: new Date().toISOString(), sender: 'content',
-			level: redact(entry?.level), message: redact(entry?.message) });
+			level: redact(entry?.level),
+			message: Array.isArray(entry?.parts) ? entry.parts.map(redact).join(' ') : redact(entry?.message) });
 	}
 	if (pendingLogEntries.length > 1000) pendingLogEntries = pendingLogEntries.slice(-1000);
 	scheduleLogFlush();
