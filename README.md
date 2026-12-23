@@ -24,7 +24,7 @@ Created by [Abdullah Alhar](https://github.com/abdullah-alhar).
 
 ## What it does
 
-**Usage counter** — Session and weekly bars show usage and time until reset. Open the gear to place the counter in the sidebar, header, or chatbox. Use the chevron for local reset times and the refresh button for a new reading.
+**Usage counter** — Session and weekly bars show usage and time until reset. Point at a bar, the Peak badge or a button to see what it means, including estimated tokens and reset times. Open the gear to place the counter in the sidebar, header, or message box, and use the refresh button for a new reading.
 
 **Top-bar token stats** — appended below the existing chat heading (the heading itself isn't touched):
 
@@ -198,7 +198,7 @@ None of your usage or conversation data leaves your device.
 - Message text is never stored or transmitted — only a token count (an integer) is computed
 - Tokenization happens locally using the o200k tokenizer
 - No analytics, no telemetry
-- The tracker requests fonts from Google Fonts and checks GitHub for updates. Installers may also contact Anthropic to download Claude Desktop.
+- The tracker checks GitHub for updates. Installers may also contact Anthropic to download Claude Desktop.
 
 See [PRIVACY.md](PRIVACY.md) for full details.
 

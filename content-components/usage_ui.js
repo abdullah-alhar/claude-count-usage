@@ -321,7 +321,6 @@ class UsageUI {
 			// { requestedAt, attempts } while a failed /usage fetch is being retried on the same
 			// backoff. Cleared as soon as a good response arrives.
 			loadErrorRefresh: null,
-			collapsed: false,
 			sidebarDisplay: {},
 		};
 
@@ -353,7 +352,7 @@ class UsageUI {
 
 		onSsePartialUsage((update) => this.handleSsePartialUsage(update));
 
-		// Keep the collapsed state and the display toggles in sync across tabs. The settings card
+		// Keep the display toggles in sync across tabs. The settings card
 		// writes storage from this same page, so this doubles as the in-page live-update path.
 		browser.storage.onChanged.addListener((changes, area) => {
 			if (area !== 'local') return;
@@ -367,13 +366,6 @@ class UsageUI {
 				this.state.showPeakBadge = changes.showPeakBadge.newValue !== false;
 				if (this.uiReady) this.renderAll();
 			}
-			if (changes.usageSectionCollapsed) {
-				const collapsed = changes.usageSectionCollapsed.newValue === true;
-				if (this.uiReady && collapsed !== this.state.collapsed) {
-					this.setCollapsed(collapsed, false);
-				}
-			}
-
 			if (changes[SIDEBAR_DISPLAY_KEY] && this.uiReady) {
 				this.state.sidebarDisplay = changes[SIDEBAR_DISPLAY_KEY].newValue || {};
 				this.renderAll();
@@ -389,10 +381,9 @@ class UsageUI {
 			await sleep(100);
 		}
 
-		const stored = await browser.storage.local.get(['usageSectionCollapsed', 'usagePlacement', 'showPeakBadge', 'usageWarn']);
+		const stored = await browser.storage.local.get(['usagePlacement', 'showPeakBadge', 'usageWarn']);
 		this.state.placement = stored.usagePlacement || 'sidebar';
 		this.state.showPeakBadge = stored.showPeakBadge !== false;
-		this.state.collapsed = stored.usageSectionCollapsed !== false;
 		this.state.sidebarDisplay = await getSidebarDisplayPrefs();
 
 		this.state.warn = stored.usageWarn !== false;
@@ -423,18 +414,12 @@ class UsageUI {
 		return Array.from(keys);
 	}
 
-	setCollapsed(collapsed, persist = true) {
-		this.state.collapsed = collapsed;
-		this.renderAll();
-		this.mountPlacement();
-		if (persist) browser.storage.local.set({ usageSectionCollapsed: collapsed });
-	}
-
 	mountPlacement(options = {}) {
 		const { placement } = this.state;
 		const host = this.chip.host;
 		if (placement === 'sidebar' && this.mountSidebar()) {
 			this.chip.setLayout('sidebar');
+			this.chip.alignSidebar?.(LayoutManager.getAnchor('sidebar'));
 		} else {
 			this.sidebarObserver?.disconnect();
 			clearTimeout(this.sidebarMountTimer);

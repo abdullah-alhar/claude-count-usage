@@ -1,20 +1,28 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Usage Counter interaction test</title>
 <style>
-body{margin:0;background:#212121;color:#eee;font:15px system-ui;display:flex;height:100vh}
-aside{width:320px;flex:none;background:#181818;padding:12px;box-sizing:border-box}main{flex:1;min-width:0;display:flex;flex-direction:column}
-header,.typing{display:flex;align-items:center;gap:8px;padding:12px;justify-content:space-between}
+/* Approximates Claude Desktop so the counter can be judged in context. ?light switches theme. */
+:root{--side:#1f1f1e;--main:#191919;--box:#303030;--edge:#3a3a3a;--text:#f0eee6}
+:root.light{--side:#f5f4ee;--main:#faf9f5;--box:#fff;--edge:#dedcd2;--text:#1f1e1d}
+body{margin:0;background:var(--main);color:var(--text);font:14px/1.4 "Styrene B","Avenir Next",system-ui;display:flex;height:100vh}
+aside{width:274px;flex:none;background:var(--side);border-right:1px solid var(--edge);padding:12px 6px;box-sizing:border-box;overflow:hidden}
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+aside button{display:flex;align-items:center;gap:11px;width:100%;height:30px;padding:0 9px}
+aside h2{font-size:13px;font-weight:500;margin:14px 9px 6px}
+header,.typing{display:flex;align-items:center;gap:8px;padding:8px 16px;justify-content:space-between}
+header{height:38px;box-sizing:border-box;border-bottom:1px solid var(--edge)}
 footer{width:min(740px,100%);margin:0 auto}article{flex:1;padding:24px}
-button,textarea{color:#eee;background:#393939;border:none;padding:10px;border-radius:8px}
-form{border-radius:16px;background:#303030;border:1px solid #444;margin-bottom:10px}
-.typing textarea{flex:1;background:none;font:inherit;resize:none}
+button,textarea{color:inherit;background:none;border:none;font:inherit;border-radius:8px}
+form{border-radius:16px;background:var(--box);border:1px solid var(--edge);margin-bottom:10px}
+.typing textarea{flex:1;resize:none}
 footer>button{float:right;margin-bottom:8px}output{display:block;margin-top:18px}
 </style>
-<body><aside><nav><div><button>New chat</button></div><div id="anchor"><button>Plugins</button></div><h2>Recents</h2>First conversation</nav></aside>
+<body><aside><nav><div><button><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 4v16M4 12h16"/></svg>New</button></div><div id="anchor"><button><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 20l5-5M8 10l6 6 3-3a4 4 0 0 0-6-6z"/></svg>Plugins</button></div><h2>Pinned</h2><button><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 9h16l-1 11H5zM7 5h10"/></svg>First project</button><h2>Chats and tasks</h2><button>First conversation</button></nav></aside>
 <main><header><button data-testid="chat-title-split">Conversation</button><div><button aria-label="Share">Share</button> <button aria-label="Toggle panel">Toggle panel</button></div></header>
 <article>Conversation content<output>Ready</output></article>
 <footer><form><div class="typing"><button type="button">+</button><textarea placeholder="Write a message…" aria-label="Write your prompt to Claude"></textarea><button type="button">Voice</button></div></form><button type="button" data-testid="model-selector-dropdown">Model picker</button></footer></main>
 <script>
+document.documentElement.classList.toggle('light',location.search==='?light');
 const output = document.querySelector('output');
 window.onerror = message => output.textContent = message;
 window.onunhandledrejection = e => output.textContent = String(e.reason);

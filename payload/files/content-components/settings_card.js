@@ -69,22 +69,26 @@ class SettingsCard {
 			this.host = document.createElement('div');
 			this.host.dataset.ccuSettings = '';
 			// Keep this non-modal so the counter stays clickable while settings are open.
-			this.host.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;background:transparent;z-index:2147483646;width:min(400px,100vw);height:auto;overflow:auto;pointer-events:auto;-webkit-app-region:no-drag';
+			this.host.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;background:transparent;z-index:2147483646;width:min(340px,calc(100vw - 16px));height:auto;pointer-events:auto;-webkit-app-region:no-drag';
 			if (this.host.showPopover) this.host.popover = 'manual';
 			const root = CounterView.root(this.host);
 			this.elements = this.createElement();
 			root.append(this.elements.card);
 			this.onWindowResize = () => this.position();
+			// Claude re-renders constantly. Stay put unless the counter ends up under the panel.
+			this.onCounterMoved = () => {
+				if (counterIntersects(this.host.getBoundingClientRect(), usageUI.chip.view.node.getBoundingClientRect())) this.position();
+			};
 		}
 		this.isOpen = true;
 		document.body.append(this.host);
 		if (this.host.popover === 'manual') this.host.showPopover();
+		CounterView.syncTheme(this.host, usageUI.chip.host);
 		this.elements.showAdvanced(false);
 		this.syncControls();
 		this.position();
 		window.addEventListener('resize', this.onWindowResize);
-		window.addEventListener('scroll', this.onWindowResize, true);
-		document.addEventListener('ut:counterMoved', this.onWindowResize);
+		document.addEventListener('ut:counterMoved', this.onCounterMoved);
 		document.addEventListener('keydown', this._onEsc);
 		document.addEventListener('mousedown', this._onClickOutside);
 		this.elements.closeBtn.focus({ preventScroll: true });
@@ -96,19 +100,23 @@ class SettingsCard {
 		if (!this.isOpen) return;
 		const widget = usageUI.chip.view.node.getBoundingClientRect();
 		const obstacles = [usageUI.chip.content.getBoundingClientRect(), ...counterObstacles()];
-		const width = Math.min(400, innerWidth);
-		const clamp = x => Math.max(0, Math.min(x, innerWidth - width));
-		const xs = [widget.right, widget.left - width, widget.right - width, widget.left, 0, innerWidth - width,
-			...obstacles.flatMap(r => [r.right, r.left - width])].map(clamp);
+		const gap = 8;
+		const width = Math.min(340, innerWidth - 2 * gap);
+		this.host.style.maxHeight = innerHeight - 2 * gap + 'px';
+		const wanted = this.elements.card.offsetHeight;
+		const clamp = x => Math.max(gap, Math.min(x, innerWidth - width - gap));
+		const xs = [widget.right + gap, widget.left - width - gap, widget.right - width, widget.left, 0, innerWidth - width,
+			...obstacles.flatMap(r => [r.right + gap, r.left - width - gap])].map(clamp);
 		// Find a free vertical interval next to the widget. Short windows scroll inside the panel.
 		let best;
 		for (const left of xs) {
 			const blocked = obstacles.filter(r => r.left < left + width && r.right > left && r.bottom > 0)
+				.map(r => ({ top: r.top - gap, bottom: r.bottom + gap }))
 				.sort((a, b) => a.top - b.top);
-			let start = 0;
-			for (const rect of [...blocked, { top: innerHeight }]) {
-				const height = Math.min(640, innerHeight - 16, Math.min(rect.top, innerHeight) - start);
-				const top = Math.max(start, Math.min(widget.top - 20, rect.top - height, innerHeight - height));
+			let start = gap;
+			for (const rect of [...blocked, { top: innerHeight - gap }]) {
+				const height = Math.min(wanted, Math.min(rect.top, innerHeight - gap) - start);
+				const top = Math.max(start, Math.min(widget.top, rect.top - height, innerHeight - gap - height));
 				const distance = Math.max(0, widget.left - left - width, left - widget.right) +
 					Math.max(0, widget.top - top - height, top - widget.bottom);
 				const score = height - distance / 4;
@@ -118,15 +126,13 @@ class SettingsCard {
 		}
 		if (!best) return;
 		Object.assign(this.host.style, { left: best.left + 'px', top: best.top + 'px', maxHeight: best.height + 'px' });
-		this.syncControls();
 	}
 
 	close() {
 		if (!this.isOpen) return;
 		this.isOpen = false;
 		window.removeEventListener('resize', this.onWindowResize);
-		window.removeEventListener('scroll', this.onWindowResize, true);
-		document.removeEventListener('ut:counterMoved', this.onWindowResize);
+		document.removeEventListener('ut:counterMoved', this.onCounterMoved);
 		document.removeEventListener('keydown', this._onEsc);
 		document.removeEventListener('mousedown', this._onClickOutside);
 		this.host.remove();
@@ -202,7 +208,7 @@ class SettingsCard {
 	syncControls() {
 		const { placement, sidebarDisplay, warn, showPeakBadge } = usageUI.state;
 		for (const button of this.elements.card.querySelectorAll('.seg button')) {
-			button.setAttribute('aria-pressed', String(button.textContent.toLowerCase() === placement));
+			button.setAttribute('aria-pressed', String(button.dataset.placement === placement));
 		}
 		const states = { Session: sidebarDisplay.session !== false, Weekly: sidebarDisplay.weekly !== false,
 			Peak: showPeakBadge, Extra: !!sidebarDisplay.extraUsage, Warn: warn, Reset: this.resetEnabled };
@@ -237,19 +243,23 @@ class SettingsCard {
 
 	createElement() {
 		const card = CounterView.settings();
-		card.style.maxWidth = '100%';
 		card.setAttribute('role', 'dialog');
 		card.setAttribute('aria-label', 'Usage settings');
-		const [head, body, footer] = card.firstElementChild.children;
-		const headerVersion = head.firstElementChild.lastElementChild;
-		headerVersion.textContent = 'v' + (browser.runtime.getManifest?.()?.version || '2.0.1');
-		const closeBtn = head.lastElementChild;
-		closeBtn.onclick = footer.lastElementChild.onclick = () => this.close();
+		for (const button of card.querySelectorAll('button')) button.type = 'button';
+		const [head, body, footer] = card.children;
+		const title = head.querySelector('.title');
+		const back = head.querySelector('[aria-label=Back]');
+		const closeBtn = head.querySelector('[aria-label=Close]');
+		const headerVersion = footer.querySelector('.version');
+		const more = footer.querySelector('[data-action=more]');
+		headerVersion.textContent = 'Version ' + (browser.runtime.getManifest?.()?.version || '');
+		closeBtn.onclick = () => this.close();
 		for (const button of body.querySelectorAll('.seg button')) {
 			button.onclick = () => {
-				const usagePlacement = button.textContent.toLowerCase();
+				const usagePlacement = button.dataset.placement;
 				usageUI.state.placement = usagePlacement;
 				usageUI.mountPlacement();
+				this.syncControls();
 				browser.storage.local.set({ usagePlacement });
 			};
 		}
@@ -257,36 +267,32 @@ class SettingsCard {
 			button.onclick = () => this.toggle(button.ariaLabel, button.getAttribute('aria-checked') !== 'true');
 		}
 
-		const advanced = this.el('div', 'ut-sheet-panel');
-		advanced.style.cssText = 'flex:1;overflow:auto;padding:8px 18px';
-		const back = this.el('button', 'btn', 'Back');
-		advanced.append(back);
+		const advanced = this.el('div', 'sheet-body');
 		body.after(advanced);
 		const showAdvanced = show => {
-			body.hidden = show;
-			advanced.hidden = !show;
+			// Both pages share one height, so switching never resizes or moves the panel.
+			if (show) card.style.height = card.getBoundingClientRect().height + 'px';
+			else card.style.height = '';
+			body.hidden = more.hidden = show;
+			advanced.hidden = back.hidden = !show;
+			title.textContent = show ? 'More options' : 'Usage settings';
 			if (!show) return;
 			if (!this.elements.updateCheckBtn) {
 				const updates = this.createUpdatesSection();
-				const more = this.createMoreSection();
+				const extras = this.createMoreSection();
 				const usage = this.createUsageSection();
-				Object.assign(this.elements, updates, more, usage);
-				advanced.append(updates.container, usage.refreshGroup, more.container);
+				Object.assign(this.elements, updates, extras, usage);
+				advanced.append(updates.container, extras.container);
 				this.loadAdvancedState();
 				if (this.updateInfo) this.renderUpdateStatus(this.updateInfo.currentVersion, this.updateInfo.status);
 			}
 			advanced.scrollTop = 0;
 		};
-		body.lastElementChild.onclick = () => showAdvanced(true);
-		back.onclick = () => showAdvanced(false);
-		footer.firstElementChild.onclick = () => {
-			showAdvanced(true);
-			this.checkForUpdatesNow();
+		more.onclick = () => showAdvanced(true);
+		back.onclick = () => {
+			showAdvanced(false);
+			more.focus({ preventScroll: true });
 		};
-		const css = this.el('link');
-		css.rel = 'stylesheet';
-		css.href = browser.runtime.getURL('tracker-styles.css');
-		advanced.prepend(css);
 		return { card, closeBtn, headerVersion, showAdvanced };
 	}
 
@@ -382,7 +388,7 @@ class SettingsCard {
 	renderUpdateStatus(currentVersion, status) {
 		const { updateInfo, updateCallout, headerVersion } = this.elements;
 		// The version lives in the header; the row itself only says where things stand.
-		headerVersion.textContent = currentVersion ? `v${currentVersion}` : '';
+		headerVersion.textContent = currentVersion ? `Version ${currentVersion}` : '';
 		headerVersion.title = localize('settings.update_version', { version: currentVersion || '?' });
 
 		let stateText = null;
@@ -397,7 +403,7 @@ class SettingsCard {
 			stateText = localize('settings.update_up_to_date');
 			stateColor = SUCCESS_GREEN;
 		}
-		if (currentVersion && stateText) headerVersion.textContent += ' · ' + stateText;
+		if (currentVersion && stateText) headerVersion.textContent += ', ' + stateText.replace(/^[✓✗]\s*/, '').replace(/^./, c => c.toLowerCase());
 		if (!updateInfo) return;
 		updateInfo.textContent = '';
 		updateCallout.textContent = '';

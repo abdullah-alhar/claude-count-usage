@@ -1,61 +1,52 @@
+// Renders the live counter markup into build/*.html for scripts/visual-diff.mjs.
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 mkdirSync('build', { recursive: true });
+const normal = [{ visible: true, percent: 16, time: '4h 48m' }, { visible: true, percent: 24, time: '13h 48m' }];
+const high = [{ visible: true, percent: 75, time: '1h 12m' }, { visible: true, percent: 92, time: '4h 10m' }];
+const none = [{ visible: true, percent: null, time: '–' }, { visible: true, percent: null, time: '–' }];
+const waiting = 'Send a message to see your usage.';
 const screens = {
-	'glance-strip': [680, 380, 'display:flex;gap:40px', [
-		['sidebar', 'Collapsed (default): everything visible, no click needed', false, [
-			{ visible: true, percent: 16, time: '4h 48m', reset: '12:30 AM' },
-			{ visible: true, percent: 24, time: '13h 48m', reset: 'Wed 09:30 AM' }
-		], {
-			caption: 'Severity: warning (70%+) · critical (90%+)',
-			meters: [
-				{ visible: true, percent: 75, time: '1h 12m', reset: '12:30 AM' },
-				{ visible: true, percent: 92, time: '4h 10m', reset: 'Wed 09:30 AM' }
-			]
-		}],
-		['sidebar', 'Expanded: opens inline, nothing floats over your chat', true]
+	'glance-strip': [680, 380, [
+		['dark', 'sidebar', 250, normal], ['light', 'sidebar', 250, normal],
+		['dark', 'sidebar', 250, high], ['light', 'sidebar', 250, high],
+		['dark', 'sidebar', 250, none, waiting], ['light', 'sidebar', 250, none, waiting]
 	]],
-	placements: [720, 300, 'display:flex;flex-direction:column;gap:22px', [
-		['composer', 'Placement: above composer (one slim line, same data, same gear)'],
-		['header', 'Placement: header (compact pill; click expands a dropdown, gear always present)']
+	placements: [720, 300, [
+		['dark', 'composer', 680, normal], ['light', 'composer', 680, normal],
+		['dark', 'header', 560, normal], ['light', 'header', 560, high]
 	]],
-	settings: [400, 640]
+	settings: [400, 640, [['dark', 'settings', 340]]]
 };
+const themes = { dark: ['#1f1f1e', '#f0eee6'], light: ['#f5f4ee', '#1f1e1d'] };
 
-for (const [screen, [width, height, layout, examples]] of Object.entries(screens)) {
+for (const [screen, [width, height, examples]] of Object.entries(screens)) {
 	writeFileSync('build/' + screen + '.html', `<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>${screen}</title>
-<style>body{margin:0;background:#0E0E10;width:${width}px;height:${height}px}</style>
-<body><div id="preview"></div><script src="../content-components/usage_chip.js"></script>
+<style>body{margin:0;width:${width}px;height:${height}px;background:#1f1f1e;font-family:system-ui,sans-serif;display:flex;flex-wrap:wrap;align-content:flex-start}
+section{box-sizing:border-box;padding:16px 20px;flex:1 1 ${screen === 'glance-strip' ? '50%' : '100%'}}</style>
+<body><script src="../content-components/usage_chip.js"></script>
 <script>
-const root = CounterView.root(document.getElementById('preview'));
-${examples ? `const canvas = document.createElement('div');
-canvas.className = 'w';
-canvas.style.cssText = 'width:${width}px;height:${height}px;padding:20px;${layout}';
-root.append(canvas);
-for (const [placement, caption, expanded = false, meters = null, extra = null] of ${JSON.stringify(examples)}) {
-	const example = document.createElement('div');
-	const label = document.createElement('div');
-	label.className = 'cap';
-	label.textContent = caption;
-	const view = CounterView.strip(placement, false);
-	view.update({ peak: true, expanded, stamp: 'Last reading · 07:39 PM', plan: 'Free',
-		meters: meters || [{visible:true,percent:16,time:'4h 48m',reset:'12:30 AM'},
-			{visible:true,percent:24,time:'13h 48m',reset:'Wed 09:30 AM'}] });
-	example.append(label, view.node);
-	if (extra) {
-		const extraWrap = document.createElement('div');
-		extraWrap.style.marginTop = '20px';
-		const extraLabel = document.createElement('div');
-		extraLabel.className = 'cap';
-		extraLabel.textContent = extra.caption;
-		const extraView = CounterView.strip(placement, false);
-		extraView.update({ peak: true, expanded: false, stamp: 'Last reading · 07:39 PM', plan: 'Free',
-			meters: extra.meters });
-		extraWrap.append(extraLabel, extraView.node);
-		example.append(extraWrap);
+for (const [theme, placement, width, meters, message] of ${JSON.stringify(examples)}) {
+	const box = document.createElement('section');
+	const [background, color] = ${JSON.stringify(themes)}[theme];
+	Object.assign(box.style, { background, color });
+	const host = document.createElement('div');
+	host.style.width = width + 'px';
+	box.append(host);
+	document.body.append(box);
+	const root = CounterView.root(host);
+	CounterView.syncTheme(host);
+	if (placement === 'settings') {
+		root.append(CounterView.settings());
+		continue;
 	}
-	canvas.append(example);
-}` : 'root.append(CounterView.settings());'}
+	const live = document.createElement('div');
+	live.className = 'w live ' + placement;
+	const view = CounterView.strip(placement);
+	view.update({ meters, peak: !message, message });
+	live.append(view.node);
+	root.append(live);
+}
 </script></body></html>\n`);
 }

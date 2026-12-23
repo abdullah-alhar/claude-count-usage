@@ -74,14 +74,9 @@ function createFakeDocument() {
       return out;
     }
     _matches(sel) {
-      if (sel === 'b[style]') return this.tagName === 'B' && this.hasAttribute('style');
-      if (sel === '.mono') return this.className.split(/\s+/).includes('mono');
       if (sel === '.bar i') return this.tagName === 'I' && this.parentElement?.className.split(/\s+/).includes('bar');
-      if (sel === '.bar') return this.className.split(/\s+/).includes('bar');
-      if (sel === '.row') return this.className.split(/\s+/).includes('row');
-      if (sel === '.pk') return this.className.split(/\s+/).includes('pk');
+      if (/^\.[a-z]+$/.test(sel)) return this.className.split(/\s+/).includes(sel.slice(1));
       if (sel === 'button') return this.tagName === 'BUTTON';
-      if (sel === '[aria-expanded]') return this.hasAttribute('aria-expanded');
       return false;
     }
     querySelectorAll(sel) { return this._all().filter(el => el._matches(sel)); }
@@ -173,15 +168,12 @@ test('widget markup sets data-meter and data-severity independently across all 3
     for (const sc of scenarios) {
       view.update({
         peak: true,
-        expanded: false,
-        stamp: 'Last reading · 07:39 PM',
-        plan: 'Free',
         meters: [
           { visible: true, percent: sc.session, retained: sc.retained, time: '1h 00m', reset: '12:00 PM' },
           { visible: true, percent: sc.weekly, time: '2d 00h', reset: 'Fri 09:00 AM' },
         ],
       });
-      const values = view.node.querySelectorAll('b[style]');
+      const values = view.node.querySelectorAll('.pct');
       const fills = view.node.querySelectorAll('.bar i');
       assert.equal(values.length, 2, `${placement}: expected 2 percentage elements`);
       assert.equal(fills.length, 2, `${placement}: expected 2 bar fill elements`);
@@ -205,12 +197,13 @@ test('widget markup sets data-meter and data-severity independently across all 3
 test('reference HTML and usage_chip.js share exact severity color tokens', () => {
   const chipSrc = fs.readFileSync(path.join(__dirname, '../content-components/usage_chip.js'), 'utf8');
   const expectedRules = [
-    '[data-meter=session][data-severity=normal]{--bar:#E8875F}',
-    '[data-meter=weekly][data-severity=normal]{--bar:#7FA3FF}',
-    '[data-meter][data-severity=warning]{--bar:#F2B84B}',
-    '[data-meter][data-severity=critical]{--bar:#E5534B}',
+    '--warning:#F2B84B;--critical:#F0716A',
+    '--warning:#9A6700;--critical:#C2362E',
+    '[data-meter][data-severity=normal]{--bar:#D97757}',
+    '[data-meter][data-severity=warning]{--bar:var(--warning)}',
+    '[data-meter][data-severity=critical]{--bar:var(--critical)}',
     '.bar i[data-severity]{background:var(--bar)}',
-    'b[data-severity]{color:var(--bar)}',
+    '.pct[data-severity=warning],.pct[data-severity=critical]{color:var(--bar)}',
   ];
   for (const rule of expectedRules) {
     assert.ok(chipSrc.includes(rule), `usage_chip.js missing rule: ${rule}`);
@@ -291,5 +284,20 @@ test('peak hover card counts down to 11:00 Pacific in winter and summer', () => 
     const tip = peakTip(new Date(eightAm));
     assert.equal(tip.value, '3h 0m left');
     assert.equal(tip.bar.percent, 50);
+  }
+});
+
+test('a message replaces empty bars, and there is no expand button', () => {
+  const CounterView = loadCounterView();
+  const none = { visible: true, percent: null, time: '–', reset: '–' };
+  for (const placement of ['sidebar', 'composer', 'header']) {
+    const view = CounterView.strip(placement);
+    assert.deepEqual(view.node.querySelectorAll('button').map(b => b.getAttribute('aria-label')), ['Refresh', 'Settings']);
+    view.update({ meters: [none, none], peak: false, message: 'Send a message to see your usage.' });
+    assert.ok(view.node.querySelectorAll('.row').every(row => row.hidden));
+    assert.equal(view.node.querySelector('.message').hidden, false);
+    view.update({ meters: [{ ...none, percent: 16 }, none], peak: true, message: null });
+    assert.ok(view.node.querySelectorAll('.row').every(row => !row.hidden));
+    assert.equal(view.node.querySelector('.message').hidden, true);
   }
 });

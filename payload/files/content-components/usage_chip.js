@@ -33,114 +33,154 @@ function formatUsageWarnings(meters, warnEnabled) {
 const CounterView = (() => {
 	const refresh = `<button class="ib" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg></button>`;
 	const gear = `<button class="ib" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M9.5 2h5l.6 2.7 2.1 1.2 2.6-.8 2.5 4.3-2 1.9v2.4l2 1.9-2.5 4.3-2.6-.8-2.1 1.2-.6 2.2h-5l-.6-2.2-2.1-1.2-2.6.8-2.5-4.3 2-1.9v-2.4l-2-1.9 2.5-4.3 2.6.8 2.1-1.2z"></path></svg></button>`;
-	const chevron = `<button class="ib" aria-label="Expand details" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>`;
-	const sidebar = `<div class="card"><div style="display:flex;align-items:center;justify-content:space-between"><div style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;font-weight:600">Usage</span><span class="pk"><b></b>PEAK</span></div><div style="display:flex">${refresh}${gear}${chevron}</div></div><div class="row"><span>Session</span><div class="bar"><i data-meter="session" data-severity="normal" style="width:0%"></i></div><b data-meter="session" data-severity="normal" style="text-align:right">0%</b><span class="mono">—</span></div><div class="row"><span>Weekly</span><div class="bar"><i data-meter="weekly" data-severity="normal" style="width:0%"></i></div><b data-meter="weekly" data-severity="normal" style="text-align:right">0%</b><span class="mono">—</span></div></div>`;
-	const composer = `<div style="display:flex;align-items:center;gap:14px;height:44px;padding:0 8px 0 14px;background:#1A1A1E;border:1px solid #2C2C32;border-radius:12px;width:680px;box-sizing:border-box">
-<span class="pk"><b></b>PEAK</span>
-<span style="font-size:12px">Session</span><div class="bar" style="width:90px"><i data-meter="session" data-severity="normal" style="width:0%"></i></div><b data-meter="session" data-severity="normal" style="font-size:12px">0%</b><span class="mono">—</span>
-<span style="width:1px;height:18px;background:#2C2C32"></span>
-<span style="font-size:12px">Weekly</span><div class="bar" style="width:90px"><i data-meter="weekly" data-severity="normal" style="width:0%"></i></div><b data-meter="weekly" data-severity="normal" style="font-size:12px">0%</b><span class="mono">—</span>
-<span style="flex:1"></span>${refresh}${gear}</div>`;
-	const header = `<div style="display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 6px 0 14px;background:#1A1A1E;border:1px solid #2C2C32;border-radius:20px">
-<span class="pk"><b></b>PEAK</span><b data-meter="session" data-severity="normal" style="font-size:13px">0%</b><span class="mono">—</span><span style="color:#3A3A42">|</span><b data-meter="weekly" data-severity="normal" style="font-size:13px">0%</b><span class="mono">—</span>
-${gear}</div>`;
-	const details = `<div style="border-top:1px solid #2C2C32;padding-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
-<div><div class="sec">SESSION RESETS</div><div style="font-size:13px;margin-top:3px">—</div></div>
-<div><div class="sec">WEEKLY RESETS</div><div style="font-size:13px;margin-top:3px">—</div></div></div>
-<div style="background:#221A16;border:1px solid #4A2E22;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.4;color:#F2D6CA">Peak hours: your session drains faster right now.</div>
-<div style="display:flex;justify-content:space-between;font-size:11px;color:#8E8E98"><span>—</span><span>—</span></div>`;
-	const settings = `<div class="w" style="width:400px;height:640px;padding:20px">
-<div style="height:100%;background:#16161A;border:1px solid #2C2C32;border-radius:18px;display:flex;flex-direction:column;overflow:hidden">
-<div style="display:flex;justify-content:space-between;align-items:center;padding:16px 18px 8px"><div><div style="font-size:16px;font-weight:600">Usage settings</div><div style="font-size:11px;color:#8E8E98;margin-top:2px">v2.0.1 · up to date</div></div><button class="ib" aria-label="Close" style="background:#24242A"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
-<div style="padding:8px 18px;display:flex;flex-direction:column;gap:16px;flex:1">
-<div><div class="sec" style="margin-bottom:8px">PLACEMENT (APPLIES INSTANTLY)</div><div class="seg"><button>Header</button><button aria-pressed="true">Sidebar</button><button>Composer</button></div></div>
-<div><div class="sec" style="margin-bottom:8px">SHOW</div><div style="background:#1E1E23;border-radius:12px">
-<div class="li"><span>Session (5h)</span><button role="switch" aria-checked="true" class="sw" aria-label="Session"><span></span></button></div><div class="li"><span>Weekly</span><button role="switch" aria-checked="true" class="sw" aria-label="Weekly"><span></span></button></div><div class="li"><span>PEAK badge</span><button role="switch" aria-checked="true" class="sw" aria-label="Peak"><span></span></button></div><div class="li" style="border:none"><span>Extra usage</span><button role="switch" aria-checked="false" class="sw off" aria-label="Extra"><span></span></button></div></div></div>
-<div><div class="sec" style="margin-bottom:8px">ALERTS</div><div style="background:#1E1E23;border-radius:12px">
-<div class="li"><span>Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%</span><button role="switch" aria-checked="true" class="sw" aria-label="Warn"><span></span></button></div><div class="li" style="border:none"><span>Notify when a limit resets</span><button role="switch" aria-checked="true" class="sw" aria-label="Reset"><span></span></button></div></div></div>
-<button class="btn" style="align-self:flex-start;color:#B4B4BC">Advanced: logs, diagnostics &#9656;</button>
+	const peak = '<span class="pk"><b></b>Peak</span>';
+	// Every placement uses the same meter: label, bar, percent, time left.
+	const meter = (key, label) => `<div class="row"><span>${label}</span><div class="bar"><i data-meter="${key}" data-severity="normal" style="width:0%"></i></div><b class="pct" data-meter="${key}" data-severity="normal">–</b><span class="time">–</span></div>`;
+	const meters = meter('session', 'Session') + meter('weekly', 'Weekly');
+	const message = '<div class="message" hidden></div>';
+	const sidebar = `<div class="strip"><div class="head"><span class="title">Usage</span>${peak}<span class="gap"></span>${refresh}${gear}</div>${meters}${message}</div>`;
+	const line = `<div class="strip">${meters}${message}${peak}<span class="gap"></span>${refresh}${gear}</div>`;
+	const toggle = (name, label) => `<div class="li"><span>${label}</span><button role="switch" aria-checked="true" class="sw" aria-label="${name}"><span></span></button></div>`;
+	const settings = `<div class="w sheet">
+<div class="sheet-head"><button class="ib" aria-label="Back" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button><span class="title">Usage settings</span><span class="gap"></span><button class="ib" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
+<div class="sheet-body">
+<div class="sec">Where to show it</div>
+<div class="seg"><button data-placement="sidebar" aria-pressed="true">Sidebar</button><button data-placement="header" aria-pressed="false">Header</button><button data-placement="composer" aria-pressed="false">Message box</button></div>
+<div class="sec">What to show</div>
+${toggle('Session', 'Session, 5 hours')}${toggle('Weekly', 'Weekly, 7 days')}${toggle('Peak', 'Peak hours badge')}${toggle('Extra', 'Extra usage')}
+<div class="sec">Alerts</div>
+${toggle('Warn', `Warn at ${SEVERITY_THRESHOLDS.warning}% and ${SEVERITY_THRESHOLDS.critical}%`)}${toggle('Reset', 'Notify when a limit resets')}
 </div>
-<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-top:1px solid #2C2C32"><button class="btn">Check for updates</button><button class="btn" style="background:#ECECEE;color:#141416;font-weight:600;border:none">Done</button></div>
-</div></div>`;
-	const styles = `button{font:inherit;cursor:pointer}[hidden]{display:none!important}
-.w{font-family:Inter,system-ui,sans-serif;color:#ECECEE;box-sizing:border-box}
-.card{background:#1A1A1E;border:1px solid #2C2C32;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px;width:300px;box-sizing:border-box}
-.row{display:grid;grid-template-columns:50px 1fr 34px 58px;gap:8px;align-items:center;font-size:12px}
-.bar{height:6px;border-radius:3px;background:#2C2C32;overflow:hidden}
-.bar i{display:block;height:100%;border-radius:3px}
-.pk{font-size:10px;font-weight:700;letter-spacing:.06em;color:#FFB08F;background:#3A2218;padding:3px 7px;border-radius:5px;display:inline-flex;gap:5px;align-items:center}
-.pk b{width:6px;height:6px;border-radius:3px;background:#E8875F}
-.ib{width:32px;height:32px;border:none;background:transparent;color:#B4B4BC;border-radius:8px;display:grid;place-items:center}
-.mono{font-family:'JetBrains Mono',monospace;color:#A3A3AD;font-size:11px}
-.sec{font-size:11px;font-weight:600;color:#8E8E98;letter-spacing:.05em}
-.cap{font-size:12px;color:#8E8E98;margin-bottom:8px}
-.btn{height:40px;padding:0 14px;border-radius:10px;border:1px solid #3A3A42;background:transparent;color:#ECECEE;font-size:13px}
-.sw{width:44px;height:26px;border-radius:13px;border:none;background:#5B7FE0;padding:3px;display:flex;justify-content:flex-end}
-.sw.off{background:#3A3A42;justify-content:flex-start}
-.sw span{width:20px;height:20px;border-radius:10px;background:#fff}
-.li{display:flex;justify-content:space-between;align-items:center;padding:0 14px;height:46px;border-bottom:1px solid #2A2A30;font-size:14px}
-.seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
-.seg button{height:40px;border-radius:10px;border:1px solid #2C2C32;background:#1E1E23;color:#B4B4BC;font-size:12px}
-.seg button[aria-pressed=true]{border:2px solid #7FA3FF;background:#1C2233;color:#ECECEE;font-weight:600}
-[data-meter=session][data-severity=normal]{--bar:#E8875F}
-[data-meter=weekly][data-severity=normal]{--bar:#7FA3FF}
-[data-meter][data-severity=warning]{--bar:#F2B84B}
-[data-meter][data-severity=critical]{--bar:#E5534B}
+<div class="sheet-foot"><span class="version">–</span><span class="gap"></span><button class="btn" data-action="more">More options</button></div>
+</div>`;
+	// Font and text color are inherited from Claude, and every tint is mixed from that text color,
+	// so the counter follows Claude's typeface and its light or dark theme.
+	const styles = `:host{--muted:color-mix(in srgb,currentColor 64%,transparent);--line:color-mix(in srgb,currentColor 12%,transparent);--fill:color-mix(in srgb,currentColor 9%,transparent);--surface:#2b2b2a;--blue:#2c84db;--warning:#F2B84B;--critical:#F0716A}
+:host([data-theme=light]){--surface:#fff;--warning:#9A6700;--critical:#C2362E}
+button{font:inherit;color:inherit;cursor:pointer}[hidden]{display:none!important}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.ut-switch{outline:2px solid var(--blue);outline-offset:1px}
+.w{box-sizing:border-box;font-size:13px;line-height:1.4}
+.gap{flex:1}
+.strip{display:flex;box-sizing:border-box}
+.head{display:flex;align-items:center;gap:8px;min-height:28px}
+.title{font-weight:500}
+.row{display:grid;grid-template-columns:52px minmax(24px,1fr) 34px 54px;gap:8px;align-items:center;min-height:24px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:2px;transition:width .3s ease-out}
+.pct{font-weight:500;text-align:right}
+.time,.message,.version,.status{color:var(--muted)}
+.time{font-size:12px;text-align:right}
+.pk{display:inline-flex;gap:5px;align-items:center;padding:1px 8px;border-radius:999px;background:var(--fill);color:var(--muted);font-size:11px;white-space:nowrap}
+.pk b{width:5px;height:5px;border-radius:50%;background:#D97757}
+.ib{width:28px;height:28px;flex:none;padding:0;border:none;background:transparent;color:var(--muted);border-radius:8px;display:grid;place-items:center}
+.ib:hover{background:var(--fill);color:inherit}
+.ib[aria-busy=true] svg{animation:ccu-spin .8s linear infinite}
+@keyframes ccu-spin{to{transform:rotate(360deg)}}
+.sheet{display:flex;flex-direction:column;max-height:inherit;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.28);overflow:hidden}
+.sheet-head,.sheet-foot{flex:none;display:flex;align-items:center;gap:8px;padding:10px 10px 6px 16px}
+.sheet-head .title{font-size:15px}
+.sheet-head [aria-label=Back]{margin-left:-8px}
+.sheet-foot{padding:8px 10px 10px 16px;border-top:1px solid var(--line);font-size:12px}
+.sheet-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 16px 12px}
+.sec{margin:14px 0 6px;font-size:12px;color:var(--muted)}
+.sheet-body>.sec:first-child{margin-top:4px}
+.btn{min-height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:transparent;font-size:13px;white-space:nowrap}
+.btn:hover:not(:disabled){background:var(--fill)}
+.btn:disabled{opacity:.5;cursor:default}
+.li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:36px}
+.sw{width:36px;height:20px;flex:none;border-radius:10px;border:none;background:var(--blue);padding:2px;display:flex}
+.sw span{width:16px;height:16px;border-radius:50%;background:#fff;transform:translateX(16px);transition:transform .15s ease-out}
+.sw.off{background:color-mix(in srgb,currentColor 28%,transparent)}
+.sw.off span{transform:none}
+.seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:2px;padding:2px;border-radius:10px;background:var(--fill)}
+.seg button{min-height:30px;padding:0 4px;border:none;border-radius:8px;background:transparent;color:var(--muted);white-space:nowrap}
+.seg button[aria-pressed=true]{background:color-mix(in srgb,currentColor 18%,transparent);color:inherit}
+[data-meter][data-severity=normal]{--bar:#D97757}
+[data-meter][data-severity=warning]{--bar:var(--warning)}
+[data-meter][data-severity=critical]{--bar:var(--critical)}
 .bar i[data-severity]{background:var(--bar)}
-b[data-severity]{color:var(--bar)}
+.pct[data-severity=warning],.pct[data-severity=critical]{color:var(--bar)}
+.pct.none{color:var(--muted)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 `;
-	const fonts = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap";
+
+	// Popups need an opaque surface, so they have to know which theme Claude is in.
+	function syncTheme(host, source = host) {
+		const { color, fontFamily } = getComputedStyle(source);
+		const [r, g, b] = (color.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
+		// color(srgb ...) and oklch() report fractions; Chromium keeps rgb() for ordinary colors.
+		const scale = /^rgb/.test(color) ? 255 : 1;
+		host.dataset.theme = (0.299 * r + 0.587 * g + 0.114 * b) / scale < 0.5 ? 'light' : 'dark';
+		if (source !== host) Object.assign(host.style, { color, fontFamily });
+	}
 
 	function root(host) {
 		const shadow = host.attachShadow({ mode: 'open' });
-		const link = document.createElement('link');
-		link.rel = 'stylesheet';
-		link.href = fonts;
-		// Chromium resolves font faces through the document font set.
-		if (!document.querySelector('link[data-ccu-fonts]')) {
-			const registration = link.cloneNode();
-			registration.dataset.ccuFonts = '';
-			document.head.append(registration);
-		}
 		const style = document.createElement('style');
 		style.textContent = styles + `
-			:host{all:initial;display:block;line-height:normal;direction:ltr}
+			:host{all:initial;display:block;color:inherit;font-family:inherit;line-height:normal;direction:ltr}
 			:host,.w,.w *{-webkit-app-region:no-drag}
 			button{pointer-events:auto}
-			.ib svg{pointer-events:none}
-			.card{max-width:100%}
-			.live .mono,.live .pk{white-space:nowrap}
-			.live .ib{flex:none}
-			.live .row{grid-template-columns:50px minmax(12px,1fr) 34px 58px}
-			.live .bar{min-width:12px}
-			.live .card{width:300px}
-			.live .details{margin-top:6px}
-			.live.composer{width:min(100%,680px);min-width:0;container-type:inline-size}
-			.composer .strip{max-width:100%;gap:clamp(4px,7cqw - 33.6px,14px)!important}
-			.composer .strip .bar{flex:1 1 90px;max-width:90px}
-			.composer .strip .mono,.composer .strip .pk,.composer .strip b{flex:none}
-			@container (max-width:480px){
-				.composer .strip{display:grid!important;grid-template-columns:50px minmax(12px,1fr) 34px 58px;align-items:center;height:auto!important;padding:6px 10px!important;gap:6px!important}
-				.composer .strip .bar{width:100%!important;max-width:none}
-				.composer .strip .pk{grid-area:1/1/2/3;justify-self:start}
-				.composer .strip .ib{grid-row:1;grid-column:3/5;justify-self:end}
-				.composer .strip [aria-label="Refresh"]{margin-right:64px}
-				.composer .strip [aria-label="Settings"]{margin-right:32px}
-				.composer .strip>span:nth-child(6),.composer .strip>span:nth-child(11){display:none}
-			}
-			.live [role=status]:empty{display:none}
-			.tip{position:fixed;inset:auto;margin:0;width:max-content;max-width:270px;padding:12px;background:#24242A;color:#ECECEE;border:1px solid #3A3A42;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px;line-height:1.45;pointer-events:none}
-			.tip:popover-open{display:flex;flex-direction:column;gap:8px}
+			button svg{pointer-events:none}
+			.live{padding-inline:var(--ccu-inset,2px);position:relative}
+			.live.sidebar{padding-block:4px 8px}
+			.live.sidebar .strip{flex-direction:column}
+			.live.sidebar .head .ib:last-child{margin-right:-6px}
+			.live.sidebar .message{padding-block:2px 4px}
+			.live.header .strip,.live.composer .strip{align-items:center;gap:14px;height:32px}
+			.live.header .row,.live.composer .row{display:flex}
+			.live.header .bar{width:50px}
+			.live.header .ib+.ib,.live.composer .ib+.ib{margin-left:-12px}
+			.live.composer{width:min(100%,680px);min-width:0;padding-inline:12px 8px;container-type:inline-size}
+			.live.composer .bar{width:72px}
+			@container (max-width:520px){.live.composer .strip{gap:10px}.live.composer .bar{display:none}}
+			@container (max-width:380px){.composer .time{display:none}}
+			.status{font-size:12px}
+			.status:empty{display:none}
+			.live.header .status{position:absolute;top:100%;right:0;width:max-content;max-width:300px;margin-top:4px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+			.live.header .status.quiet{width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}
+			.ut-usage-notice{margin-bottom:6px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px}
+			.ut-usage-notice a{color:inherit}
+			.live.header .ut-usage-notice{position:absolute;top:100%;right:0;width:280px;margin-top:4px;background:var(--surface)}
+			.tip{position:fixed;inset:auto;margin:0;width:max-content;max-width:270px;padding:10px 12px;background:var(--surface);color:inherit;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:12px;line-height:1.45;pointer-events:none}
+			.tip:popover-open{display:flex;flex-direction:column;gap:6px}
 			.tip.wide{width:270px}
 			.tip .top,.tip .ends{display:flex;justify-content:space-between;gap:12px;align-items:baseline;font-variant-numeric:tabular-nums}
-			.tip .top{font-size:13px;font-weight:600}
-			.tip .top b{font-weight:600;white-space:nowrap}
-			.tip .bar{background:#3A3A42}
-			.tip .ends{margin-top:-3px}
-			.tip .ends span+span,.tip small{color:#A3A3AD}
+			.tip .top{font-size:13px;font-weight:500}
+			.tip .top b{font-weight:500;white-space:nowrap}
+			.tip .ends span+span,.tip small{color:var(--muted)}
 			.tip small{font-size:11px}
+			.ut-settings-section-title{margin:16px 0 6px;font-size:12px;font-weight:400;color:var(--muted)}
+			.ut-settings-row{display:flex;align-items:center;gap:10px;min-height:36px;padding-block:2px}
+			.ut-settings-row-split,.ut-settings-switch-row{justify-content:space-between}
+			.ut-settings-row-stack{flex-direction:column;align-items:stretch;gap:8px;padding-top:8px}
+			.ut-settings-row-label{min-width:0}
+			.ut-settings-switch-row{position:relative;cursor:pointer}
+			.ut-switch-input{position:absolute;opacity:0;width:1px;height:1px}
+			.ut-switch{position:relative;flex:none;width:36px;height:20px;border-radius:10px;background:color-mix(in srgb,currentColor 28%,transparent)}
+			.ut-switch::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s ease-out}
+			.ut-switch-input:checked+.ut-switch{background:var(--blue)}
+			.ut-switch-input:checked+.ut-switch::after{transform:translateX(16px)}
+			.ut-settings-btn{flex:none;min-height:30px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:transparent;font-size:12px}
+			.ut-settings-btn:hover:not(:disabled){background:var(--fill)}
+			.ut-settings-btn:disabled{opacity:.5;cursor:default}
+			.ut-settings-btn-primary{background:var(--blue);border-color:var(--blue);color:#fff}
+			.ut-settings-btn-primary:hover:not(:disabled){background:#2575c4}
+			.ut-settings-select{max-width:170px;min-height:30px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:inherit;font:inherit;font-size:12px}
+			.ut-settings-action-row,.ut-settings-update-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+			.ut-settings-status{flex:1;font-size:12px}
+			.ut-settings-inline-status,.ut-settings-hint,.ut-settings-update-notes{font-size:12px;color:var(--muted)}
+			.ut-settings-link{color:var(--blue);font-size:12px}
+			.ut-settings-row-note>*{flex:1}
+			.ut-settings-update-callout{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+			.ut-settings-update-versions{display:flex;gap:8px;font-weight:500}
+			.ut-settings-update-notes{max-height:72px;overflow:auto;white-space:pre-wrap}
+			.ut-settings-update-progress-bar{height:4px;margin-top:8px;border-radius:2px;background:var(--line);overflow:hidden}
+			.ut-settings-update-progress-fill{width:0;height:100%;background:var(--blue);transition:width .18s ease-out}
+			.ut-settings-update-progress-text{margin-top:4px;font-size:12px}
+			.ut-settings-log-view{max-height:180px;margin:0;padding:8px;overflow:auto;border:1px solid var(--line);border-radius:8px;font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;user-select:text}
 		`;
-		shadow.append(link, style);
+		shadow.append(style);
 		return shadow;
 	}
 
@@ -150,73 +190,41 @@ b[data-severity]{color:var(--bar)}
 		return template.content;
 	}
 
-	function strip(placement, interactive) {
-		const node = fragment({ sidebar, composer, header }[placement]).firstElementChild;
-		const values = [...node.querySelectorAll('b[style]')];
-		// The compact illustrations omit actions required in all live placements.
-		if (interactive && placement !== 'sidebar') {
-			if (placement === 'header') {
-				node.querySelector('button').before(fragment(refresh));
-				const bars = fragment(composer).querySelectorAll('.bar');
-				values.forEach((value, i) => {
-					bars[i].style.width = '50px';
-					value.before(bars[i]);
-				});
-			}
-			node.append(fragment(chevron));
-		}
+	function strip(placement) {
+		const node = fragment(placement === 'sidebar' ? sidebar : line).firstElementChild;
 		for (const button of node.querySelectorAll('button')) button.type = 'button';
-		const times = node.querySelectorAll('.mono');
-		const fills = node.querySelectorAll('.bar i');
-		const rows = node.querySelectorAll('.row');
 		const badge = node.querySelector('.pk');
-		const disclosure = node.querySelector('[aria-expanded]');
-		const detail = fragment(details);
-		const [resets, peakNote, footer] = detail.children;
-		const panel = placement === 'sidebar' ? node : document.createElement('div');
-		if (panel !== node) panel.className = 'card details';
-		const fields = values.map((value, i) => {
-			const bar = fills[i]?.parentElement;
-			const group = rows[i] ? [rows[i]] : [placement === 'composer' && bar.previousElementSibling, bar, value, times[i]].filter(Boolean);
-			return { value, group, fill: fills[i], time: times[i], reset: resets.children[i] };
-		});
-		const divider = [...node.children].find(el => el.textContent === '|' || el.style.width === '1px');
+		const note = node.querySelector('.message');
+		const values = node.querySelectorAll('.pct');
+		const fills = node.querySelectorAll('.bar i');
+		const times = node.querySelectorAll('.time');
+		const rows = [...node.querySelectorAll('.row')];
 
-		function update({ meters, peak, expanded, stamp, plan }) {
+		// `message` replaces the bars while there is nothing to measure.
+		function update({ meters, peak, message }) {
 			badge.hidden = !peak;
-			peakNote.hidden = !peak;
-			fields.forEach(({ value, group, fill, time, reset }, i) => {
+			note.hidden = !message;
+			note.textContent = message || '';
+			rows.forEach((row, i) => {
 				const meter = meters[i];
-				const meterKey = i ? 'weekly' : 'session';
 				const severity = getSeverity(meter.percent);
-				for (const el of group) el.hidden = !meter.visible;
-				reset.hidden = !meter.visible;
-				for (const el of [value, fill].filter(Boolean)) el.style.opacity = meter.retained ? '0.65' : '';
-				value.textContent = meter.percent == null ? '—' : Math.round(meter.percent) + '%';
-				value.setAttribute('aria-label', (i ? 'Weekly ' : 'Session ') + value.textContent);
-				value.setAttribute('data-meter', meterKey);
-				value.setAttribute('data-severity', severity);
-				if (fill) {
-					fill.setAttribute('data-meter', meterKey);
-					fill.setAttribute('data-severity', severity);
-					fill.style.width = Math.min(100, Math.max(0, meter.percent || 0)) + '%';
+				const empty = meter.percent == null;
+				row.hidden = !meter.visible || !!message;
+				for (const el of [values[i], fills[i]]) {
+					el.style.opacity = meter.retained ? '0.65' : '';
+					el.setAttribute('data-severity', severity);
 				}
-				time.textContent = meter.time;
-				reset.lastElementChild.textContent = meter.reset;
+				values[i].className = empty ? 'pct none' : 'pct';
+				values[i].textContent = empty ? '–' : Math.round(meter.percent) + '%';
+				values[i].setAttribute('aria-label', (i ? 'Weekly ' : 'Session ') + (empty ? 'no reading' : values[i].textContent));
+				fills[i].style.width = Math.min(100, Math.max(0, meter.percent || 0)) + '%';
+				times[i].textContent = meter.time;
 			});
-			if (divider) divider.hidden = !meters.every(m => m.visible);
-			resets.hidden = !meters.some(m => m.visible);
-			footer.firstElementChild.textContent = stamp;
-			footer.lastElementChild.textContent = plan;
-			disclosure?.setAttribute('aria-expanded', String(expanded));
-			if (expanded && !resets.parentElement) panel.append(detail);
-			if (!expanded && resets.parentElement) detail.append(resets, peakNote, footer);
-			if (panel !== node) panel.hidden = !expanded;
 		}
-		return { node, panel, update, badge, groups: fields.map(field => field.group) };
+		return { node, update, badge, groups: rows.map(row => [row]) };
 	}
 
-	return { root, strip, settings: () => fragment(settings).firstElementChild };
+	return { root, syncTheme, strip, settings: () => fragment(settings).firstElementChild };
 })();
 
 // Hover card content. `bar` draws a full-width track with a label under each end.
@@ -224,8 +232,8 @@ b[data-severity]{color:var(--bar)}
 function usageTip(key, meter, cap) {
 	const title = key === 'weekly' ? 'Weekly limit, 7 days' : 'Session limit, 5 hours';
 	const lines = [];
-	if (meter.time !== '—') lines.push(`Resets ${meter.reset}, in ${meter.time}`);
-	else if (meter.reset !== '—') lines.push(meter.reset);
+	if (meter.time !== '–') lines.push(`Resets ${meter.reset}, in ${meter.time}`);
+	else if (meter.reset !== '–') lines.push(meter.reset);
 	if (meter.retained) lines.push(meter.retained);
 	if (meter.percent == null) return { title, lines: ['No reading yet.', ...lines], note: null };
 
@@ -270,13 +278,14 @@ function peakTip(now = new Date()) {
 }
 
 const BUTTON_TIPS = {
-	Refresh: { title: 'Refresh', lines: ['Get the newest usage numbers from Claude.'] },
 	Settings: { title: 'Settings', lines: ['Move the counter, choose what it shows, and set alerts.'] }
 };
 const TIP_DELAY_MS = 250;
+const REFRESH_FAILED = 'Could not refresh. Try again in a moment.';
 
 const HEADER_BAR_FULL_WIDTH = 50;
 const HEADER_BAR_MIN_WIDTH = 24;
+const HEADER_FIRST_GUESS_WIDTH = 375;
 const HEADER_BAND_FALLBACK_HEIGHT = 48;
 const HEADER_SLOT_MARGIN = 8;
 const HEADER_TEXT_NODE_CAP = 300;
@@ -514,9 +523,8 @@ class UsageChip {
 		const root = CounterView.root(this.host);
 		this.content = document.createElement('div');
 		this.content.className = 'w live';
-		this.content.style.maxWidth = '100%';
 		this.status = document.createElement('div');
-		this.status.className = 'sec';
+		this.status.className = 'status';
 		this.status.setAttribute('role', 'status');
 		root.append(this.content);
 		this.setupTips(root);
@@ -531,13 +539,11 @@ class UsageChip {
 				if (settingsCard.isOpen) settingsCard.close();
 				else settingsCard.open().catch(error => {
 					settingsCard.close();
-					this.status.textContent = 'Could not open usage settings.';
+					this.setStatus('Could not open usage settings.');
 					Log('warn', 'Usage settings failed to open:', error);
 				});
 			} else if (action === 'Refresh') {
 				this.refresh(button);
-			} else if (button?.hasAttribute('aria-expanded') || (!button && this.layout === 'header' && this.view.node.contains(e.target))) {
-				ui.setCollapsed(!ui.state.collapsed);
 			}
 		});
 	}
@@ -598,12 +604,9 @@ class UsageChip {
 
 	tipContent(kind) {
 		if (kind === 'peak') return peakTip();
+		if (kind === 'Refresh') return { title: 'Refresh', lines: ['Get the newest usage numbers from Claude.'], note: this.stamp };
 		if (BUTTON_TIPS[kind]) return BUTTON_TIPS[kind];
 		const i = FREE_PLAN_WINDOWS.indexOf(kind);
-		if (i < 0) {
-			return this.ui.state.collapsed ? { title: 'Show details', lines: ['See reset times and your plan.'] }
-				: { title: 'Hide details', lines: ['Show only the bars.'] };
-		}
 		const meter = this.meters?.[i];
 		if (!meter) return null;
 		let cap = CONFIG?.ESTIMATED_CAPS?.[this.ui.state.usageData?.subscriptionTier]?.[kind];
@@ -654,39 +657,61 @@ class UsageChip {
 		this.tip.style.left = Math.max(gap, Math.min(at.left + at.width / 2 - width / 2, innerWidth - width - gap)) + 'px';
 	}
 
+	setStatus(text) {
+		this.status.textContent = text;
+		// In the header the colored number already warns; a box below it would cover the chat.
+		this.status.classList.toggle('quiet', text === this.warning);
+	}
+
 	async refresh(button) {
 		button.disabled = true;
-		this.status.textContent = this.warning || '';
+		button.setAttribute('aria-busy', 'true');
+		this.setStatus(this.warning || '');
 		try {
 			const result = await sendBackgroundMessage({ type: 'refreshUsageData' });
-			if (!result?.success || result.isLoadError) this.status.textContent = localize('settings.refresh_error');
+			if (!result?.success || result.isLoadError) this.setStatus(REFRESH_FAILED);
 		} catch {
-			this.status.textContent = localize('settings.refresh_error');
+			this.setStatus(REFRESH_FAILED);
 		} finally {
 			button.disabled = false;
+			button.removeAttribute('aria-busy');
 		}
+	}
+
+	// Line the counter up with the icons of Claude's own sidebar items.
+	alignSidebar(anchor) {
+		if (this.alignedTo === anchor?.insertAfter) return;
+		const icon = anchor?.insertAfter?.querySelector?.('svg')?.getBoundingClientRect();
+		const own = this.host.getBoundingClientRect?.();
+		if (!icon?.width || !own?.width) return;
+		this.alignedTo = anchor.insertAfter;
+		this.content.style.setProperty('--ccu-inset', Math.max(0, Math.min(20, Math.round(icon.left - own.left))) + 'px');
 	}
 
 	setLayout(layout) {
 		if (layout === this.layout) return;
 		this.aimTip(null);
 		this.layout = layout;
-		this.view = CounterView.strip(layout, true);
-		const { node, panel } = this.view;
-		this.content.classList.toggle('composer', layout === 'composer');
-		if (layout === 'composer') node.classList.add('strip');
-		this.content.replaceChildren(node);
-		if (panel !== node) this.content.append(panel);
+		this.view = CounterView.strip(layout);
+		this.content.className = 'w live ' + layout;
+		if (layout !== 'sidebar') {
+			this.alignedTo = null;
+			this.content.style.removeProperty('--ccu-inset');
+		}
+		this.content.replaceChildren(this.view.node);
 		this.extra = document.createElement('div');
-		this.extra.className = 'mono';
+		this.extra.className = 'time';
+		this.extra.style.textAlign = 'start';
 		this.content.append(this.extra, this.status);
 		if (this.ui.replyWarning) this.content.prepend(this.ui.replyWarning);
+		this.setStatus(this.status.textContent);
 		this.render();
 	}
 
 	render() {
 		if (!this.view) return;
-		const { usageData: data, sidebarDisplay: prefs, showPeakBadge, collapsed, currentModel } = this.ui.state;
+		if (this.host.isConnected) CounterView.syncTheme(this.host);
+		const { usageData: data, sidebarDisplay: prefs, showPeakBadge, currentModel } = this.ui.state;
 		const now = Date.now();
 		const clock = (date, weekly) => new Date(date).toLocaleTimeString('en-US', {
 			hour: '2-digit', minute: '2-digit', ...(weekly ? { weekday: 'short' } : {})
@@ -699,19 +724,27 @@ class UsageChip {
 			const minutes = Math.ceil((limit?.resetsAt - now) / 60000);
 			const hours = Math.floor(minutes / 60);
 			const time = minutes > 0 ? (hours >= 24 ? Math.floor(hours / 24) + 'd ' + hours % 24 + 'h' :
-				hours + 'h ' + minutes % 60 + 'm') : '—';
-			const reset = waiting ? localize('usage.starts_next_message') : minutes > 0 ? clock(limit.resetsAt, key === 'weekly') : '—';
+				hours + 'h ' + minutes % 60 + 'm') : '–';
+			const reset = waiting ? localize('usage.starts_next_message') : minutes > 0 ? clock(limit.resetsAt, key === 'weekly') : '–';
 			const retained = percent != null && limit.source && limit.readingAt
-				? 'Last known · ' + clock(limit.readingAt, true) : null;
-			return { visible: prefs[key] !== false, percent, time, reset, retained };
+				? 'Last known reading, ' + clock(limit.readingAt, true) : null;
+			return { visible: prefs[key] !== false, waiting, percent, time, reset, retained };
 		});
 		const peak = showPeakBadge && meters[0].percent != null && isPeakHours() && !data.isSpendingCredits(currentModel);
-		const cachedMeter = meters.find(meter => meter.retained);
-		const stamp = cachedMeter ? cachedMeter.retained : data?.loadError ? localize('settings.refresh_error') : data?.readingAt ?
-			(data.retainedReading ? 'Retained reading' : 'Last reading') + ' · ' + clock(data.readingAt) : localize('sheet.waiting');
-		const plan = (data?.subscriptionTier || '').replace(/^claude_/, '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
-		const model = { meters, peak, expanded: !collapsed, stamp, plan };
+		this.stamp = data?.readingAt ? 'Last updated ' + clock(data.readingAt) : null;
+		const shown = meters.filter(meter => meter.visible);
+		// Say what is going on instead of drawing empty bars.
+		const message = !shown.length || shown.some(meter => meter.percent != null) ? null
+			: !data ? 'Loading usage…'
+			: data.loadError ? 'Could not load usage. Press refresh.'
+			: shown.some(meter => meter.waiting) ? 'Send a message to see your usage.' : 'No usage reported yet.';
+		const model = { meters, peak, message };
 		const key = JSON.stringify(model);
+		const shape = JSON.stringify([peak, message, meters.map(meter => meter.visible)]);
+		if (shape !== this.lastShape) {
+			this.lastShape = shape;
+			if (this.layout !== 'header') this.lastHeaderFullWidth = this.lastHeaderMinWidth = null;
+		}
 		if (this.lastView !== this.view || this.lastKey !== key) {
 			this.view.update(model);
 			this.meters = meters;
@@ -722,10 +755,10 @@ class UsageChip {
 		const warning = formatUsageWarnings(meters, this.ui.state.warn);
 		if (warning !== this.warning) {
 			this.warning = warning;
-			this.status.textContent = warning;
+			this.setStatus(warning);
 		}
 		this.extra.hidden = !prefs.extraUsage || !data?.hasExtraUsageConfigured();
-		if (!this.extra.hidden) this.extra.textContent = 'Extra usage · $' + (data.extraUsage.usedCredits / 100).toFixed(2);
+		if (!this.extra.hidden) this.extra.textContent = 'Extra usage $' + (data.extraUsage.usedCredits / 100).toFixed(2);
 	}
 
 	// Stay outside the editable subtree. Claude nests the typing row in a
@@ -784,12 +817,14 @@ class UsageChip {
 			const minWidth = fullWidth - bars.length * (HEADER_BAR_FULL_WIDTH - HEADER_BAR_MIN_WIDTH);
 			this.lastHeaderFullWidth = fullWidth;
 			this.lastHeaderMinWidth = minWidth;
-			this.lastHeaderHeight = this.host.offsetHeight || this.lastHeaderHeight || 35;
+			this.lastHeaderHeight = this.view?.node?.offsetHeight || this.host.offsetHeight || this.lastHeaderHeight || 35;
 			return { fullWidth, minWidth, height: this.lastHeaderHeight };
 		}
-		const fullWidth = this.lastHeaderFullWidth || this.host.offsetWidth || 375;
+		// Another layout's size says nothing about the header's. Guess low so the header is tried;
+		// mount() then measures the real size and backs out before anything is painted.
+		const fullWidth = this.lastHeaderFullWidth || HEADER_FIRST_GUESS_WIDTH;
 		const minWidth = this.lastHeaderMinWidth || Math.max(0, fullWidth - 2 * (HEADER_BAR_FULL_WIDTH - HEADER_BAR_MIN_WIDTH));
-		const height = this.lastHeaderHeight || this.host.offsetHeight || 35;
+		const height = this.lastHeaderHeight || 32;
 		return { fullWidth, minWidth, height };
 	}
 
@@ -905,7 +940,7 @@ class UsageChip {
 		}
 
 		// Space is available in the header ('full' or 'shrunk').
-		const wasFallback = !!this.headerFallbackActive;
+		const wasFallback = !!this.headerFallbackActive || !this.lastHeaderFullWidth;
 		this.headerFallbackActive = false;
 		this.headerFallbackTarget = null;
 		host.removeAttribute?.('data-ccu-sidebar-widget');
