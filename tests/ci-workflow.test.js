@@ -43,7 +43,8 @@ test('release uses a Mac that passed, and stops if Mac tests failed or no Mac wa
       fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\ncat <<'X'\n${jobs.join('\n')}\nX\n`, { mode: 0o755 });
       const output = path.join(dir, 'output');
       fs.writeFileSync(output, '');
-      const { status } = spawnSync('bash', ['-eo', 'pipefail', '-c', block],
+      // Same flags as GitHub. Without them macOS bash can load ~/.bashrc, which may put the real gh first.
+      const { status } = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', block],
         { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_OUTPUT: output }, encoding: 'utf8' });
       return [status, fs.readFileSync(output, 'utf8').trim()];
     };
