@@ -188,6 +188,7 @@ const REQUIRED_SETTINGS_KEYS = [
 	'settings.section_usage', 'settings.section_notifications', 'settings.section_updates', 'settings.section_language', 'settings.section_help',
 	'settings.report_label', 'settings.report_hint', 'settings.report_copy', 'settings.advanced', 'settings.advanced_hint',
 	'settings.update_auto_short', 'settings.update_version_short', 'settings.update_check_short',
+	'settings.auto_install', 'settings.auto_install_hint',
 	'settings.notif_toggle', 'settings.notif_threshold',
 	'settings.update_auto', 'settings.update_auto_hint', 'settings.update_check_now', 'settings.update_checking',
 	'settings.update_version', 'settings.update_up_to_date', 'settings.update_available', 'settings.update_download',

@@ -48,7 +48,7 @@ const networkDiagnosticsText=()=>'network',collectLayoutDiagnostics=()=>({layout
 async function sendBackgroundMessage({type}) {
  if(type==='refreshUsageData'){output.textContent='Refresh requests: '+ ++refreshes;return {success:true}}
  if(type==='getResetNotifEnabled')return true;
- if(type==='getUpdateStatus')return {currentVersion:'2.0.2',status:{latestVersion:'2.0.2'}};
+ if(type==='getUpdateStatus')return {currentVersion:'2.0.2',autoCheck:true,autoInstall:true,status:{latestVersion:'2.0.2'}};
 }
 </script>
 <script src="../../content-components/ui_dataclasses.js"></script>

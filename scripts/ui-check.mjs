@@ -22,7 +22,8 @@ await Promise.all([[1600,900],[1200,700],[900,600],[700,460]].flatMap(([w,h])=>[
   await P('[data-action=more]').click(); await p.waitForTimeout(150); g=await geo(); ok(N+' More options does not move or resize',JSON.stringify(g.panel)===at,[at,g.panel]);
   await P('.sheet-body:not([hidden])').evaluate(e=>{e.scrollTop=80}); await p.waitForTimeout(100); ok(N+' scrolling inside does not move it',JSON.stringify((await geo()).panel)===at);
   if(place==='sidebar'){ await P(':text-is("Copy report")').click(); await p.waitForTimeout(50); ok(N+' report copies logs, network and layout',await p.evaluate(()=>/Claude Count Usage[\s\S]*network[\s\S]*layout/.test(copied)));
-   await P('.ut-settings-more').click(); g=await geo(); ok(N+' Advanced opens without moving the panel',await P(':text-is("Copy layout diagnostics")').isVisible()&&JSON.stringify(g.panel)===at); await P('.ut-settings-more').click(); }
+   await P('.ut-settings-more').click(); g=await geo(); ok(N+' Advanced opens without moving the panel',await P(':text-is("Copy layout diagnostics")').isVisible()&&JSON.stringify(g.panel)===at); await P('.ut-settings-more').click();
+   const sw=P('.ut-switch-input').first(), sw2=p.locator('[data-ccu-settings] .ut-switch-input').nth(1); await sw.click({force:true}); ok(N+' no check means no automatic install',await sw2.isDisabled()); await sw.click({force:true}); ok(N+' automatic install is on by default',await sw2.isEnabled()&&await sw2.isChecked()); }
   ok(N+' nothing is cut off sideways',await P('.sheet-body:not([hidden])').evaluate(e=>e.scrollWidth<=e.clientWidth));
   await P('[aria-label=Back]').click(); await P('[aria-label=Close]').click(); ok(N+' closes',!(await geo()).panel);
  }

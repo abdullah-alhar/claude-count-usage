@@ -10,6 +10,9 @@ const labels = require('../scripts/build-log-labels.js');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 
+// Runs with this file, so npm test needs no new entry.
+require('./auto-update.test.js');
+
 test('log label list in redact.js is up to date', () => {
   const current = read('lib/redact.js');
   assert.equal(current, labels.render(current), 'run: node scripts/build-log-labels.js');

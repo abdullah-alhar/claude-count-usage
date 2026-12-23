@@ -381,6 +381,7 @@ class SettingsCard {
 
 		const { row: autoRow, input: updateAutoToggle } = this.createSwitch(localize('settings.update_auto'), localize('settings.update_auto_short'), async (checked) => {
 			try {
+				if (installToggle) installToggle.disabled = !checked;
 				await sendBackgroundMessage({ type: 'setAutoUpdateCheck', value: checked });
 			} catch (e) {
 				await Log('warn', 'Settings: Failed to save automatic update check toggle:', e);
@@ -389,7 +390,21 @@ class SettingsCard {
 		autoRow.title = localize('settings.update_auto_hint');
 		group.appendChild(autoRow);
 
-		return { container, updateInfo, updateCallout, updateAutoToggle, updateCheckBtn, updateCheckStatus };
+		// A browser extension cannot install its own updates.
+		let installToggle = null;
+		if (isElectron) {
+			const { row, input } = this.createSwitch(localize('settings.auto_install'), localize('settings.auto_install_hint'), async (checked) => {
+				try {
+					await sendBackgroundMessage({ type: 'setAutoInstall', value: checked });
+				} catch (e) {
+					await Log('warn', 'Settings: Failed to save automatic install toggle:', e);
+				}
+			});
+			installToggle = input;
+			group.appendChild(row);
+		}
+
+		return { container, updateInfo, updateCallout, updateAutoToggle, installToggle, updateCheckBtn, updateCheckStatus };
 	}
 
 	renderUpdateStatus(currentVersion, status) {
@@ -777,9 +792,7 @@ class SettingsCard {
 		try {
 			const info = await sendBackgroundMessage({ type: 'getUpdateStatus' });
 			this.updateInfo = info;
-			if (this.elements.updateAutoToggle) {
-				this.elements.updateAutoToggle.checked = info?.autoCheck !== false;
-			}
+			if (this.elements.updateAutoToggle) this.syncUpdateToggles();
 			this.renderUpdateStatus(info?.currentVersion, info?.status);
 		} catch (e) {
 			await Log('warn', 'Settings: Failed to load update status:', e);
@@ -787,8 +800,16 @@ class SettingsCard {
 
 	}
 
+	syncUpdateToggles() {
+		const { updateAutoToggle, installToggle } = this.elements;
+		updateAutoToggle.checked = this.updateInfo?.autoCheck !== false;
+		if (!installToggle) return;
+		installToggle.checked = this.updateInfo?.autoInstall !== false;
+		installToggle.disabled = !updateAutoToggle.checked;
+	}
+
 	async loadAdvancedState() {
-		this.elements.updateAutoToggle.checked = this.updateInfo?.autoCheck !== false;
+		this.syncUpdateToggles();
 		try {
 			const override = await sendBackgroundMessage({ type: 'getLanguageOverride' });
 			this.elements.languageSelect.value = override && LANGUAGE_NAMES[override] ? override : '';

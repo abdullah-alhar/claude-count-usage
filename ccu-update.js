@@ -398,8 +398,8 @@ function applyUpdatePackage({ packageDir, root = ccuRoot(), version = null, onPr
   return { version: resolvedVersion, previousVersion };
 }
 
-// Runs a validated package from a zip file: verify → unpack → apply.
-async function applyUpdateZip({ zipPath, sha256, root = ccuRoot(), version = null, onProgress = () => {} }) {
+// Returns the bytes that passed the checks, so nothing can change between checking and unpacking.
+function verifyUpdateZip(zipPath, sha256, onProgress = () => {}) {
   if (!/^[a-f0-9]{64}$/.test(normalizeSha(sha256))) throw new Error('Expected SHA-256 is required');
   onProgress({ phase: 'verifying', percent: 80 });
   const bytes = fs.readFileSync(zipPath);
@@ -410,6 +410,14 @@ async function applyUpdateZip({ zipPath, sha256, root = ccuRoot(), version = nul
   if (signature.length !== 64 || !crypto.verify(null, bytes, RELEASE_PUBLIC_KEY, signature)) {
     throw new Error('Invalid release signature');
   }
+  return bytes;
+}
+
+// Runs a validated package from a zip file: verify → unpack → apply.
+// Must not await anything: automatic updates call this while Claude quits, and only the part
+// before the first await would run.
+async function applyUpdateZip({ zipPath, sha256, root = ccuRoot(), version = null, onProgress = () => {} }) {
+  const bytes = verifyUpdateZip(zipPath, sha256, onProgress);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ccu-update-'));
   try {
     extractZipBuffer(bytes, work);
@@ -470,6 +478,7 @@ module.exports = {
   downloadToFile,
   validatePackageDir,
   applyUpdatePackage,
+  verifyUpdateZip,
   applyUpdateZip,
   clearServiceWorkerCache
 };

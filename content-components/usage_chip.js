@@ -168,6 +168,7 @@ button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible+.u
 			.ut-switch::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s ease-out}
 			.ut-switch-input:checked+.ut-switch{background:var(--blue)}
 			.ut-switch-input:checked+.ut-switch::after{transform:translateX(16px)}
+			.ut-switch-input:disabled+.ut-switch{opacity:.4}
 			.ut-settings-btn{flex:none;min-height:30px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:transparent;font-size:12px}
 			.ut-settings-btn:hover:not(:disabled){background:var(--fill)}
 			.ut-settings-btn:disabled{opacity:.5;cursor:default}
