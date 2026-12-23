@@ -2,6 +2,15 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      os:
+        description: JSON list of runners to test on
+        type: string
+        default: ''
+      package:
+        description: Also build the release files and keep them as an artifact (macOS only)
+        type: boolean
+        default: false
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, ubuntu-latest, windows-latest]
+        # GitHub often has no free Mac, so Mac tests live in macos.yml.
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -63,7 +73,7 @@ jobs:
         run: go test -count=1 ./internal/payloadgen ./cmd/genpayload ./payload
 
       - name: Cross-build Go release assets
-        if: matrix.os == 'macos-15'
+        if: runner.os == 'macOS'
         run: |
           bash scripts/build-native-installers.sh
           cd dist
@@ -88,3 +98,17 @@ jobs:
             echo "vet $target"
             GOOS="${target%/*}" GOARCH="${target#*/}" go vet ./internal/... ./payload ./cmd/...
           done
+
+      # Last, so files are only kept when every test on this Mac passed.
+      - name: Build graphical installers
+        if: inputs.package && runner.os == 'macOS'
+        run: bash scripts/build-migration-installers.sh
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.package && runner.os == 'macOS'
+        with:
+          name: release-${{ matrix.os }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true

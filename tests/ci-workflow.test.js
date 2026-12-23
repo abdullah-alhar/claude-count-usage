@@ -24,3 +24,32 @@ test('downloads all Go modules before going offline', () => {
   assert.ok(download < step.indexOf('go test'), 'download must come first');
   assert.match(step, /GOPROXY=https:\S+ go mod download/);
 });
+
+const release = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'release.yml'), 'utf8')
+  .replace(/\r\n/g, '\n');
+const { spawnSync } = require('node:child_process');
+
+test('CI does not wait for a Mac, and publishing does not run on one', () => {
+  assert.match(yml, /inputs\.os \|\| '\["ubuntu-latest", "windows-latest"\]'/);
+  assert.doesNotMatch(release, /runs-on: macos/);
+});
+
+test('release uses a Mac that passed, and stops if Mac tests failed or no Mac was free',
+  { skip: process.platform === 'win32' }, t => {
+    const block = release.split('- name: Choose a Mac that passed')[1].split('run: |\n')[1].split('\n\n')[0];
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ccu-mac-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const choose = jobs => {
+      fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\ncat <<'X'\n${jobs.join('\n')}\nX\n`, { mode: 0o755 });
+      const output = path.join(dir, 'output');
+      fs.writeFileSync(output, '');
+      const { status } = spawnSync('bash', ['-eo', 'pipefail', '-c', block],
+        { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_OUTPUT: output }, encoding: 'utf8' });
+      return [status, fs.readFileSync(output, 'utf8').trim()];
+    };
+    const intel = 'mac / Tests (macos-15-intel)', arm = 'mac / Tests (macos-15)';
+    assert.deepEqual(choose([`success 0 ${intel}`, `success 0 ${arm}`]), [0, 'os=macos-15-intel']);
+    assert.deepEqual(choose([`cancelled 0 ${intel}`, `success 0 ${arm}`]), [0, 'os=macos-15']);
+    assert.deepEqual(choose([`failure 1 ${intel}`, `success 0 ${arm}`]), [1, '']);
+    assert.deepEqual(choose([`cancelled 0 ${intel}`, `cancelled 0 ${arm}`]), [1, '']);
+  });
