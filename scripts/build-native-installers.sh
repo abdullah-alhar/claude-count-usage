@@ -8,18 +8,20 @@ mkdir -p dist
 dist="$PWD/dist"
 bash scripts/build-go-release.sh
 export CGO_ENABLED=0
-for os in darwin windows; do
-  for arch in arm64 amd64; do
-    export GOOS="$os" GOARCH="$arch"
-    name="ccu-native-$os-$arch"
-    dir="$work/$name"
-    mkdir -p "$dir"
-    cp "$dist/ccu-licenses.txt" "$dir/"
-    if [[ "$os" == darwin ]]; then
-      app="$dir/Install.app"
-      mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-      cp icon.icns "$app/Contents/Resources/app.icns"
-      cat > "$app/Contents/Info.plist" <<'PLIST'
+
+pack() {
+  (cd "$work/$1" && zip -qr "$work/$1.zip" .)
+  unzip -tq "$work/$1.zip"
+  mv "$work/$1.zip" "$dist/"
+}
+
+# One Mac app for Intel and Apple Silicon.
+name=Claude-Count-Usage-Mac
+app="$work/$name/Install.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$dist/ccu-licenses.txt" "$work/$name/"
+cp icon.icns "$app/Contents/Resources/app.icns"
+cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>Installer</string>
@@ -29,17 +31,20 @@ for os in darwin windows; do
   <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 PLIST
-      go build -trimpath -tags ccu_gui -o "$app/Contents/MacOS/Installer" ./cmd/ccu
-      codesign --force --sign - "$app"
-      codesign --verify --strict "$app"
-      cp "$dist/ccu-$os-$arch" "$dir/ccu"
-    else
-      go build -trimpath -tags ccu_gui -ldflags '-H windowsgui' -o "$dir/Install.exe" ./cmd/ccu
-      cp "$dist/ccu-$os-$arch.exe" "$dir/ccu.exe"
-    fi
-    (cd "$dir" && zip -qr "$work/$name.zip" .)
-    unzip -tq "$work/$name.zip"
-    mv "$work/$name.zip" "$dist/"
-  done
+for arch in arm64 amd64; do
+  GOOS=darwin GOARCH="$arch" go build -trimpath -tags ccu_gui -o "$work/Installer-$arch" ./cmd/ccu
 done
-(cd "$dist" && shasum -a 256 ccu-native-{darwin,windows}-{arm64,amd64}.zip > ccu-native-checksums.txt)
+lipo -create "$work/Installer-arm64" "$work/Installer-amd64" -output "$app/Contents/MacOS/Installer"
+codesign --force --sign - "$app"
+codesign --verify --strict --all-architectures "$app"
+pack "$name"
+
+for arch in amd64 arm64; do
+  name=Claude-Count-Usage-Windows
+  if [[ "$arch" == arm64 ]]; then name="$name-ARM"; fi
+  mkdir -p "$work/$name"
+  cp "$dist/ccu-licenses.txt" "$work/$name/"
+  GOOS=windows GOARCH="$arch" go build -trimpath -tags ccu_gui -ldflags '-H windowsgui' -o "$work/$name/Install.exe" ./cmd/ccu
+  pack "$name"
+done
+(cd "$dist" && shasum -a 256 Claude-Count-Usage-{Mac,Windows,Windows-ARM}.zip > ccu-native-checksums.txt)

@@ -39,7 +39,7 @@ func TestGraphicalConsent(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		called := false
 		code := graphicalInstall(func(message string, confirm bool) (bool, error) {
-			if !confirm && !strings.Contains(message, "fixture error") {
+			if !confirm && !strings.Contains(message, "fixture error: give this installer App Management") {
 				t.Fatal(message)
 			}
 			return allow, nil
@@ -48,7 +48,7 @@ func TestGraphicalConsent(t *testing.T) {
 			if strings.Join(args, " ") != "patch --launch" {
 				t.Fatal(args)
 			}
-			io.WriteString(errOut, "fixture error")
+			io.WriteString(errOut, "fixture error: grant Terminal App Management")
 			return 1
 		})
 		if called != allow || (code == 1) != allow {

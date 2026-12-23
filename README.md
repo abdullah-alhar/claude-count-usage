@@ -35,25 +35,37 @@ Length*: 33,868 tokens  |  Cost: 210 credits  |  Cached for: 60m
 
 ## Installation
 
-The standard installers below require Node.js. The [Go CLI](docs/GO-CLI.md) is an optional preview that does not.
+You need [Claude Desktop](https://claude.ai/download) first. The installer changes the Claude Desktop app on your computer, which removes Anthropic's signature from it. Cowork does not work in the changed app.
 
 ### Claude Desktop (Mac)
 
-Install [Node.js](https://nodejs.org) if needed, then paste this into Terminal:
+Works on Intel and Apple Silicon. You do not need Node.js or Terminal.
+
+1. Download [**Claude-Count-Usage-Mac.zip**](https://github.com/abdullah-alhar/claude-count-usage/releases/latest/download/Claude-Count-Usage-Mac.zip) and open it.
+2. Open **Install.app**. The first time, macOS says it cannot verify the app. Click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+4. Click **Install**. Claude closes and opens again with your usage in the sidebar.
+
+macOS shows that warning because the app is not registered with Apple, which needs a paid developer account.
+
+<details>
+<summary>Install with Terminal instead (needs Node.js)</summary>
 
 ```bash
 /bin/bash -c 'f=$(mktemp "${TMPDIR:-/tmp}/ccu-install.XXXXXX") || exit; cleanup() { rm -f -- "$f"; }; trap cleanup EXIT; curl -fsSL https://github.com/abdullah-alhar/claude-count-usage/releases/latest/download/install.command -o "$f" && /bin/bash "$f"'
 ```
 
-The installer fetches the extension from GitHub and restarts Claude Desktop after installation.
+If you download **install.command** by clicking it, macOS says you "do not have appropriate access privileges", because browsers remove the permission to run it. Use the command above.
 
-For an existing Claude Desktop installation, the release ZIP also includes a graphical **Install.app**.
+</details>
 
 Run **uninstall.command** to remove the tracker on macOS. The uninstaller lists the patched app and ClaudeCountUsage folder and asks you to type `yes`. It then downloads and verifies the official Claude Desktop build and puts it in place of the patched app. Chats, settings, and login data are preserved. It needs an internet connection; if the download fails, nothing changes.
 
-### Claude Desktop (Windows)
+### Claude Desktop (Windows, beta)
 
-Install [Node.js](https://nodejs.org) if needed, then paste this into PowerShell:
+There is also a new installer that does not need Node.js: [**Claude-Count-Usage-Windows.zip**](https://github.com/abdullah-alhar/claude-count-usage/releases/latest/download/Claude-Count-Usage-Windows.zip). Extract it and open **Install.exe**. It has not been tested on a real Windows PC yet.
+
+To use the older installer, install [Node.js](https://nodejs.org) if needed, then paste this into PowerShell:
 
 ```powershell
 & { $f = Join-Path $env:TEMP ('ccu-install-' + [guid]::NewGuid() + '.bat'); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri 'https://github.com/abdullah-alhar/claude-count-usage/releases/latest/download/install.bat' -OutFile $f; & $f } finally { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue } }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/abdullah-alhar/claude-count-usage/internal/app"
@@ -33,7 +34,7 @@ func runArgs(args []string, stdout, stderr io.Writer) int {
 var installerDialog func(string, bool) (bool, error)
 
 func graphicalInstall(dialog func(string, bool) (bool, error), execute func([]string, io.Writer, io.Writer) int) int {
-	ok, err := dialog("Install the tracker in an existing Claude Desktop installation? Claude will close and reopen.", true)
+	ok, err := dialog("Add Claude Count Usage to Claude Desktop? Claude will close and reopen. This can take a few minutes, and a message appears when it is done.", true)
 	if err != nil {
 		return 1
 	}
@@ -42,9 +43,13 @@ func graphicalInstall(dialog func(string, bool) (bool, error), execute func([]st
 	}
 	var stderr bytes.Buffer
 	code := execute([]string{"patch", "--launch"}, io.Discard, &stderr)
-	message := "Tracker installed. Open Claude Count Usage settings to check for updates."
+	message := "Done. Your usage now shows in Claude."
+	if runtime.GOOS == "darwin" {
+		message += " If Claude stays black, look behind its window for a \"Claude Safe Storage\" question, enter your Mac password and click Always Allow."
+	}
 	if code != 0 {
-		message = "Setup failed. " + strings.TrimSpace(stderr.String())
+		// The shared message names Terminal, but here this app is what needs permission.
+		message = "Setup failed. " + strings.ReplaceAll(strings.TrimSpace(stderr.String()), "grant Terminal", "give this installer")
 	}
 	if _, err := dialog(message, false); err != nil {
 		return 1

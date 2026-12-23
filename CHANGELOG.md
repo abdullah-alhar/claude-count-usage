@@ -8,7 +8,8 @@
 - The header placement is used whenever there is room.
 - A short message replaces empty bars when there is no reading yet.
 - Fonts are no longer loaded from Google.
-- Preview: native installers and the `ccu` command, which do not need Node.js.
+- One Mac installer app for Intel and Apple Silicon. It needs no Node.js or Terminal. Windows has a beta version.
+- Preview: the `ccu` command, which does not need Node.js.
 
 ## 2.0.1
 

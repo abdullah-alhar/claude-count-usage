@@ -37,7 +37,7 @@ async function main() {
 
   const tag = 'v' + version;
   const binaries = ['ccu-darwin-arm64', 'ccu-darwin-amd64', 'ccu-windows-arm64.exe', 'ccu-windows-amd64.exe'];
-  const native = ['darwin', 'windows'].flatMap(os => ['arm64', 'amd64'].map(arch => `ccu-native-${os}-${arch}.zip`));
+  const native = ['Mac', 'Windows', 'Windows-ARM'].map(name => `Claude-Count-Usage-${name}.zip`);
   const assets = [];
   for (const [name, metadata] of [
     ['ccu-extension.zip', manifest.extension],

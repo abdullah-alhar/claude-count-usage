@@ -48,7 +48,7 @@ Test install, launch, update, repair and uninstall on spare machines, not on the
 |---|---|
 | `scripts/build-package.js` | `ccu-extension.zip`, `ccu-installer.zip`, and the install scripts with version and hash filled in |
 | `scripts/build-migration-installers.sh` | `Mac.installer.zip`, `windows.installer.zip` |
-| `scripts/build-native-installers.sh` | The four native ZIPs, the CLI files and their checksums |
+| `scripts/build-native-installers.sh` | The three `Claude-Count-Usage` ZIPs, the CLI files and their checksums |
 | `scripts/build-go-release.sh` | CLI files and checksums only |
 | `scripts/build-cli-launchers.sh` | Small launchers for the install scripts |
 | `scripts/make-manifest.js` | `latest.json` |

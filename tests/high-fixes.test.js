@@ -27,7 +27,7 @@ test('debug logs keep fixed messages and error types, not private values', () =>
 
 test('download link never gives Windows a darwin file or a bare binary', async () => {
   const { pickDownloadUrl } = await import('../bg-components/update-check.js');
-  const names = ['ccu-darwin-arm64', 'ccu-native-darwin-arm64.zip', 'ccu-native-windows-amd64.zip',
+  const names = ['ccu-darwin-arm64', 'Claude-Count-Usage-Mac.zip', 'Claude-Count-Usage-Windows.zip',
     'Mac.installer.zip', 'windows.installer.zip'];
   const release = { html_url: 'page', assets: names.map(name => ({ name, browser_download_url: name })) };
   assert.equal(pickDownloadUrl(release, 'windows'), 'windows.installer.zip');
