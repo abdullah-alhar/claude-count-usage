@@ -127,7 +127,7 @@ jobs:
             exit 1
           }
           ASSETS=(
-            dist/ccu-native-{darwin,windows}-{arm64,amd64}.zip dist/ccu-native-checksums.txt
+            dist/Claude-Count-Usage-{Mac,Windows,Windows-ARM}.zip dist/ccu-native-checksums.txt
             dist/ccu-darwin-{arm64,amd64} dist/ccu-windows-{arm64,amd64}.exe dist/ccu-checksums.txt dist/ccu-licenses.txt
             dist/ccu-extension.zip.sig dist/ccu-installer.zip dist/install.command dist/uninstall.command
             dist/install.bat dist/uninstall.bat dist/latest.json dist/ccu-extension.zip
@@ -146,7 +146,8 @@ jobs:
             fi
             gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes "${ASSETS[@]}"
+            gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes "${ASSETS[@]}" \
+              --notes "**Mac:** download Claude-Count-Usage-Mac.zip. **Windows (beta):** download Claude-Count-Usage-Windows.zip. Then follow the [install steps](https://github.com/$GITHUB_REPOSITORY#installation)."
           fi
           read_release
           node scripts/verify-release.js dist "$RELEASE_JSON"

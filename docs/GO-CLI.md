@@ -4,10 +4,9 @@ The native preview includes a graphical installer and a standalone `ccu` command
 
 | Test machine | Archive |
 |---|---|
-| Mac with Apple Silicon | `ccu-native-darwin-arm64.zip` |
-| Intel Mac | `ccu-native-darwin-amd64.zip` |
-| Windows x64 | `ccu-native-windows-amd64.zip` |
-| Windows ARM64 | `ccu-native-windows-arm64.zip` |
+| Any Mac | `Claude-Count-Usage-Mac.zip` |
+| Windows x64 | `Claude-Count-Usage-Windows.zip` |
+| Windows ARM64 | `Claude-Count-Usage-Windows-ARM.zip` |
 
 Compare the archive SHA-256 with `ccu-native-checksums.txt` from the same build. Extract the ZIP and keep `ccu-licenses.txt` with the binaries. The Mac app is ad-hoc signed. The Windows build has no publisher signature. A checksum verifies file consistency only.
 
@@ -26,7 +25,7 @@ npm run build
 go run ./cmd/genpayload . payload/files
 go build -o ccu ./cmd/ccu
 npm run test:go
-# On macOS, create all four preview ZIPs and their checksums in dist/
+# On macOS, create all three ZIPs and their checksums in dist/
 bash scripts/build-native-installers.sh
 ```
 
